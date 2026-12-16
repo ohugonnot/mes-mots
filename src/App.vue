@@ -209,6 +209,10 @@ const installee = ref(estInstallee())
 const DELAI_RETOUR_MS = 30_000
 
 const lecteur = new LecteurAudio()
+/** Le mot écrit attend en gris que le son sorte, puis se remplit le temps qu'il dure. `appui` le
+ *  relance de zéro quand le même mot est redemandé. */
+const remplissage = ref({ appui: 0, dureeMs: 0 })
+lecteur.surDepart = (dureeMs) => (remplissage.value = { ...remplissage.value, dureeMs })
 /**
  * Temps mort propre à chaque case. Un temps mort commun rendrait muet l'enfant qui
  * enchaîne deux mots vite, alors que sa dextérité le lui permet largement.
@@ -444,6 +448,7 @@ const DELAI_VOIX_DE_LA_FAMILLE_MS = 2000
 
 async function jouerSon(contenu: CaseCommunication, apres?: () => void) {
   const appui = ++numeroAppui
+  remplissage.value = { appui, dureeMs: 0 }
   const surFin = () => {
     if (idCaseQuiParle.value === contenu.id) idCaseQuiParle.value = null
   }
@@ -495,6 +500,13 @@ watch(
   },
   { flush: 'sync' },
 )
+
+/** Vingt et un fichiers au plus : ceux que l'application livre. */
+watch(configuration, (nouvelle) => {
+  if (!nouvelle) return
+  const livrees = toutesLesPlanches(nouvelle).flatMap((p) => p.buttons).map(voixDeCase)
+  lecteur.preparer(livrees.flatMap((voix) => (voix.genre === 'livre' ? [urlLivree(`sons/${voix.idSon}.mp3`)] : [])))
+})
 
 function arreterLaRelecture() {
   litLaPhrase.value = false
@@ -1251,7 +1263,12 @@ onUnmounted(() => {
           >
             <VignetteCase :contenu="derniereCase" />
           </span>
-          <span :key="dernierePhrase" :class="{ dite: !!caseAnimee }" data-phrase-dite>{{ dernierePhrase }}</span>
+          <span
+            :key="`${remplissage.appui} ${dernierePhrase}`"
+            :class="{ dite: !!caseAnimee, audible: remplissage.dureeMs > 0 }"
+            :style="{ '--duree-du-mot': `${remplissage.dureeMs}ms` }"
+            data-phrase-dite
+          >{{ dernierePhrase }}</span>
         </template>
       </div>
 
@@ -1414,7 +1431,10 @@ onUnmounted(() => {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: remplir 900ms linear forwards;
+}
+
+.bande-phrase .dite.audible {
+  animation: remplir var(--duree-du-mot) linear forwards;
 }
 
 @keyframes remplir {

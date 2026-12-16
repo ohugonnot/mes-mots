@@ -24,6 +24,8 @@ const DELAI_SYNTHESE_MUETTE_MS = 2500
 const DELAI_AVANT_LE_MOT_SUIVANT_MS = 8000
 /** Au-delà, la fin s'est perdue : aucune phrase de l'application ne dure autant. */
 const DUREE_MAXIMALE_SYNTHESE_MS = 20_000
+/** La synthèse n'annonce pas sa durée. */
+const dureeEstimeeMs = (texte: string) => Math.max(600, texte.length * 75)
 
 /**
  * Lecture d'une phrase. Un nouvel appui coupe la phrase en cours (exigence EF-03) :
@@ -33,6 +35,12 @@ export class LecteurAudio {
   /** Un seul élément pour toute la session : WebKit garde en mémoire chaque élément coupé, et
    *  iOS ne laisse parler hors d'un geste qu'un élément qui a déjà parlé dans un geste. */
   private audio: HTMLAudioElement | null = null
+  /** Les sons livrés, chargés d'avance : recharger le fichier à chaque appui retardait le mot
+   *  d'une demi-seconde. */
+  private prets = new Map<string, HTMLAudioElement>()
+  private enCours: HTMLAudioElement | null = null
+  /** Le son sort vraiment : le mot écrit se remplit à partir d'ici, en `dureeMs`. */
+  surDepart: ((dureeMs: number) => void) | null = null
   /** Monte à chaque départ et à chaque coupure : l'échec tardif d'une lecture dépassée se tait. */
   private lecture = 0
   private urlObjetEnCours: string | null = null
@@ -47,7 +55,16 @@ export class LecteurAudio {
 
   reglerVolume(valeur: number): void {
     this.volume = Math.min(1, Math.max(0, valeur))
-    if (this.audio) this.audio.volume = this.volume
+    if (this.enCours) this.enCours.volume = this.volume
+  }
+
+  preparer(sources: string[]): void {
+    for (const source of sources) {
+      if (this.prets.has(source)) continue
+      const audio = new Audio(source)
+      audio.preload = 'auto'
+      this.prets.set(source, audio)
+    }
   }
 
   /** `surFin` sert au retour visuel : la case reste vivante tant que le mot est dit.
@@ -66,7 +83,10 @@ export class LecteurAudio {
   }
 
   private lancer(source: string, texteDeSecours: string, surFin?: () => void, apres?: () => void): void {
-    const audio = (this.audio ??= new Audio())
+    // une phrase relue s'enchaîne hors d'un geste : seul l'élément unique y a droit sur iOS
+    const pret = apres ? undefined : this.prets.get(source)
+    const audio = pret && !pret.error ? pret : (this.audio ??= new Audio())
+    this.enCours = audio
     const lecture = this.lecture
     // un fichier illisible émet `error` ET rejette `play` : le second passe après la coupure
     const echouer = (cause: unknown) => {
@@ -79,8 +99,12 @@ export class LecteurAudio {
       apres?.()
     }
     audio.onerror = () => echouer(audio.error)
+    // un enregistrement fait dans le navigateur annonce souvent une durée infinie
+    audio.onplaying = () =>
+      this.surDepart?.(Number.isFinite(audio.duration) ? audio.duration * 1000 : dureeEstimeeMs(texteDeSecours))
     audio.volume = this.volume
-    audio.src = source
+    if (audio === pret) audio.currentTime = 0
+    else audio.src = source
     void audio.play().catch(echouer)
   }
 
@@ -122,6 +146,7 @@ export class LecteurAudio {
     // une voix absente dans cette langue échoue au lieu de parler : sans ça la case ne s'éteint pas
     phrase.onerror = terminer
     phrase.onstart = () => {
+      this.surDepart?.(dureeEstimeeMs(texte))
       if (finie) return
       clearTimeout(this.gardeTemps)
       this.gardeTemps = setTimeout(finir, DUREE_MAXIMALE_SYNTHESE_MS)
@@ -153,12 +178,14 @@ export class LecteurAudio {
       this.phraseEnCours = null
       speechSynthesis.cancel()
     }
-    if (this.audio) {
+    if (this.enCours) {
       // le signal de fin ne doit pas partir pour un son coupé par le suivant : la case
       // éteindrait alors le retour visuel du mot en train d'être dit
-      this.audio.onended = null
-      this.audio.onerror = null
-      this.audio.pause()
+      this.enCours.onended = null
+      this.enCours.onerror = null
+      this.enCours.onplaying = null
+      this.enCours.pause()
+      this.enCours = null
     }
     // libérée ici, seul point de sortie d'un son en cours : par une coupure ou par le suivant
     if (this.urlObjetEnCours) {

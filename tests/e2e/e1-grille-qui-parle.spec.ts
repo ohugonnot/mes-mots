@@ -404,6 +404,25 @@ test.describe('la case vit pendant que son mot est dit', () => {
   })
 })
 
+test('le mot écrit attend que le son sorte, puis se remplit le temps qu il dure', async ({ page }) => {
+  await page.addInitScript(() => {
+    const jouer = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = async function () {
+      await new Promise((ok) => Object.assign(window, { laisserSortirLeSon: ok }))
+      return jouer.call(this)
+    }
+  })
+  await page.goto('/')
+  await page.locator('[data-case="voiture"]').click()
+  const ecrit = page.locator('[data-phrase-dite]')
+  await expect(ecrit).toHaveClass(/dite/)
+  expect(await ecrit.evaluate((n) => n.getAnimations().length), 'le texte part avant le son').toBe(0)
+  await page.evaluate(() => (window as unknown as { laisserSortirLeSon: () => void }).laisserSortirLeSon())
+  await expect(ecrit).toHaveClass(/audible/)
+  // voiture.mp3 dure 1,25 s
+  expect(await ecrit.evaluate((n) => parseFloat(getComputedStyle(n).animationDuration))).toBeCloseTo(1.25, 1)
+})
+
 test('aucune case ne passe sous la taille de cible recommandee, ni hors de l ecran', async ({ page }) => {
   // WCAG 2.2 exige 24 px, Apple recommande 44 pt, Material 48 dp, et l'ecart se creuse pour
   // les troubles moteurs. On tient le plus exigeant des trois, a toutes les tailles d'ecran

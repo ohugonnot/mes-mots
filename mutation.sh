@@ -698,8 +698,8 @@ muter src/domaine/reglages.ts \
 # remplace que la première occurrence, donc le motif nu mutait l'autre méthode.
 muter src/domaine/lecteurAudio.ts \
   "    audio.volume = this.volume
-    audio.src" \
-  "    audio.src" \
+    if (audio === pret)" \
+  "    if (audio === pret)" \
   "P9 le volume choisi s'applique a la lecture"
 muter src/domaine/depot.ts \
   "  const reglages = {
@@ -719,8 +719,8 @@ muter src/App.vue \
   "le reglage eteint vraiment l'animation de la case" e2e
 
 muter src/App.vue \
-  "<span :key=\"dernierePhrase\" :class=\"{ dite: !!caseAnimee }\" data-phrase-dite>" \
-  "<span :key=\"dernierePhrase\" :class=\"{ dite: false }\" data-phrase-dite>" \
+  "dite: !!caseAnimee, audible" \
+  "dite: false, audible" \
   "le mot se remplit d'encre pendant que la tablette le dit" e2e
 
 muter src/App.vue \
@@ -1322,7 +1322,7 @@ muter src/App.vue \
   "  litLaPhrase.value = false" \
   "L7 un mot touché pendant la relecture ne reste pas muet"
 muter src/App.vue \
-  "graineDeSecours(!!navigator.serviceWorker?.controller)" \
+  "graineDeSecours(controleeAuDemarrage)" \
   "graineDe(langue.value)" \
   "L7 base en panne : l'enfant garde des mots dans sa langue"
 muter src/composants/EspaceParents.vue \
@@ -1370,6 +1370,19 @@ muter src/App.vue \
   "graineDeSecours(controleeAuDemarrage)" \
   "graineDeSecours(!!navigator.serviceWorker?.controller)" \
   "L7 un appareil neuf le reste si le service worker arrive pendant l attente"
+
+muter src/domaine/lecteurAudio.ts \
+  "const pret = apres ? undefined : this.prets.get(source)" \
+  "const pret = this.prets.get(source)" \
+  "L9 une phrase relue garde l element deja admis hors d un geste"
+muter src/domaine/lecteurAudio.ts \
+  "const pret = apres ? undefined : this.prets.get(source)" \
+  "const pret = undefined" \
+  "L9 un son prepare ne se recharge pas"
+muter src/App.vue \
+  "audible: remplissage.dureeMs > 0" \
+  "audible: true" \
+  "L9 le mot ecrit attend le son" e2e
 
 # Une mutation vérifiée en bout en bout laisse dist/ construit depuis le code cassé.
 # Sans cette reconstruction, la capture d'écran suivante montre la mutation, pas le code.

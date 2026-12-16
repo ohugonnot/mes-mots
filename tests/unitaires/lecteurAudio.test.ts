@@ -31,6 +31,48 @@ describe('lecteur audio', () => {
     expect(element!.paused).toBe(false)
   })
 
+  it('un son préparé part sans être rechargé, depuis son début, et le suivant le coupe', () => {
+    const lecteur = new LecteurAudio()
+    lecteur.preparer(['/sons/oui.mp3', '/sons/non.mp3'])
+    lecteur.preparer(['/sons/oui.mp3'])
+    const [oui, non, ...autres] = AudioFactice.creees
+    oui!.currentTime = 0.5
+    lecteur.jouer('/sons/oui.mp3', 'Oui')
+    expect([oui!.paused, oui!.currentTime]).toEqual([false, 0])
+    lecteur.jouer('/sons/non.mp3', 'Non')
+    expect([oui!.paused, non!.paused, autres]).toEqual([true, false, []])
+  })
+
+  it('la relecture d une phrase garde l élément unique, seul admis hors d un geste sur iOS', () => {
+    const lecteur = new LecteurAudio()
+    lecteur.preparer(['/sons/oui.mp3'])
+    lecteur.jouer('/sons/oui.mp3', 'Oui', undefined, () => undefined)
+    expect(AudioFactice.creees.map((a) => a.paused)).toEqual([true, false])
+  })
+
+  it('un son mal préparé est rechargé', () => {
+    const lecteur = new LecteurAudio()
+    lecteur.preparer(['/sons/oui.mp3'])
+    AudioFactice.creees[0]!.error = { code: 2 }
+    lecteur.jouer('/sons/oui.mp3', 'Oui')
+    expect(AudioFactice.creees.map((a) => a.paused)).toEqual([true, false])
+  })
+
+  it.each([
+    ['la durée du fichier', 0.8, 800],
+    ['une estimation quand l enregistrement annonce une durée infinie', Infinity, 750],
+  ])('annonce le vrai départ du son, avec %s', (_, duree, attendue) => {
+    const departs: number[] = []
+    const lecteur = new LecteurAudio()
+    lecteur.surDepart = (ms) => departs.push(ms)
+    lecteur.jouer('/sons/oui.mp3', 'Je mange !')
+    const element = AudioFactice.creees[0]!
+    element.duration = duree
+    expect(departs).toEqual([])
+    element.onplaying!()
+    expect(departs).toEqual([attendue])
+  })
+
   it('un son illisible est dit par la voix de la tablette, une seule fois, et la case s éteint', async () => {
     const dites: any[] = []
     vi.stubGlobal('speechSynthesis', { speak: (p: any) => dites.push(p), cancel: () => undefined })

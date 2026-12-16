@@ -10,12 +10,15 @@ export class AudioFactice {
 
   paused = true
   volume = 1
-  src = ''
-  error = null
+  preload = ''
+  currentTime = 0
+  duration = 0.8
+  error: unknown = null
+  onplaying: (() => void) | null = null
   onended: (() => void) | null = null
   onerror: (() => void) | null = null
 
-  constructor() {
+  constructor(public src = '') {
     AudioFactice.creees.push(this)
   }
 
