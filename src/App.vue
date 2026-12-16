@@ -150,11 +150,13 @@ const ecrituresEnCours = ref(0)
 const nouvelleVersionPrete = ref(false)
 /** Lu avant la base : le service worker d'un appareil neuf peut prendre la page pendant l'attente. */
 const controleeAuDemarrage = !!navigator.serviceWorker?.controller
+const servieHorsLigne = ref(controleeAuDemarrage)
 if (navigator.serviceWorker) {
   let dejaControlee = controleeAuDemarrage
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (dejaControlee) nouvelleVersionPrete.value = true
     dejaControlee = true
+    servieHorsLigne.value = true
   })
 }
 
@@ -501,9 +503,10 @@ watch(
   { flush: 'sync' },
 )
 
-/** Vingt et un fichiers au plus : ceux que l'application livre. */
-watch(configuration, (nouvelle) => {
-  if (!nouvelle) return
+/** Vingt et un fichiers au plus : ceux que l'application livre. Jamais pendant l'installation : les
+ *  mêmes fichiers demandés deux fois d'un coup font répondre 503 au serveur, et elle échoue. */
+watch([configuration, servieHorsLigne], ([nouvelle, servie]) => {
+  if (!nouvelle || !servie) return
   const livrees = toutesLesPlanches(nouvelle).flatMap((p) => p.buttons).map(voixDeCase)
   lecteur.preparer(livrees.flatMap((voix) => (voix.genre === 'livre' ? [urlLivree(`sons/${voix.idSon}.mp3`)] : [])))
 })

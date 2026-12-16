@@ -1384,6 +1384,11 @@ muter src/App.vue \
   "audible: true" \
   "L9 le mot ecrit attend le son" e2e
 
+muter src/App.vue \
+  "servieHorsLigne = ref(controleeAuDemarrage)" \
+  "servieHorsLigne = ref(true)" \
+  "L9 les sons ne se preparent pas pendant l installation" e2e
+
 # Une mutation vérifiée en bout en bout laisse dist/ construit depuis le code cassé.
 # Sans cette reconstruction, la capture d'écran suivante montre la mutation, pas le code.
 if [ $sautees -gt 0 ]; then echo "  $sautees mutations sautées, hors des fichiers modifiés"; fi

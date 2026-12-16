@@ -404,6 +404,21 @@ test.describe('la case vit pendant que son mot est dit', () => {
   })
 })
 
+test('à la première visite, aucun son n est demandé au réseau en double de l installation', async ({ page, context }) => {
+  const demandes: string[] = []
+  // ce que la page demande et que le service worker n'a pas servi
+  page.on('response', (reponse) => {
+    if (reponse.url().includes('/sons/') && !reponse.fromServiceWorker()) demandes.push(reponse.url())
+  })
+  const preparees = () =>
+    page.evaluate(() => performance.getEntriesByType('resource').filter((r) => r.name.includes('/sons/')).length)
+  await page.goto('/')
+  await expect(page.locator('[data-case="boire"]')).toBeVisible()
+  await expect.poll(preparees, { timeout: 20_000, message: 'les sons ne sont jamais préparés' }).toBeGreaterThan(10)
+  expect(context.serviceWorkers()).toHaveLength(1)
+  expect(demandes).toEqual([])
+})
+
 test('le mot écrit attend que le son sorte, puis se remplit le temps qu il dure', async ({ page }) => {
   await page.addInitScript(() => {
     const jouer = HTMLMediaElement.prototype.play
