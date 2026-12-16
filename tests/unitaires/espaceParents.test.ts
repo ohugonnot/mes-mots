@@ -25,6 +25,7 @@ const monter = (
   installee = true,
   nouveautes: string[] = [],
   journal: EntreeJournal[] = [],
+  depotIllisible = false,
 ) =>
   mount(EspaceParents, {
     props: {
@@ -35,6 +36,7 @@ const monter = (
       nouvelleVersionPrete: false,
       nouveautes,
       journal,
+      depotIllisible,
     },
   })
 
@@ -498,7 +500,7 @@ describe('espace parents', () => {
 })
 
 describe('purge des photos et sons supprimés (P4, P8)', () => {
-  it('démonter sans avoir annulé une suppression émet purgerSuppressions avec la case perdue', async () => {
+  it('démonter sans avoir annulé une suppression émet purgerSuppressions', async () => {
     // La pile d'annulation vit et meurt avec ce composant : au démontage, ce qui reste
     // dedans n'est plus rattrapable, c'est le signal pour App.vue d'effacer les blobs.
     const ecran = monter()
@@ -511,7 +513,6 @@ describe('purge des photos et sons supprimés (P4, P8)', () => {
     ecran.unmount()
 
     expect(ecran.emitted('purgerSuppressions')).toHaveLength(1)
-    expect((ecran.emitted('purgerSuppressions')![0]![0] as { id: string }[]).map((c) => c.id)).toEqual(['maman'])
   })
 
   it('démonter après une annulation n émet aucune purge', async () => {
@@ -530,7 +531,7 @@ describe('purge des photos et sons supprimés (P4, P8)', () => {
 })
 
 describe('purge des médias d un contexte supprimé', () => {
-  it('démonter sans avoir annulé émet les mots du contexte perdu', async () => {
+  it('démonter sans avoir annulé émet purgerSuppressions', async () => {
     const ecran = monter()
 
     await ecran.get('[data-supprimer-contexte]').trigger('click')
@@ -539,11 +540,7 @@ describe('purge des médias d un contexte supprimé', () => {
 
     ecran.unmount()
 
-    const purgees = ecran.emitted('purgerSuppressions')![0]![0] as { id: string }[]
-    // les seize mots de Maison, masqués compris : leurs photos et leurs voix n'ont plus
-    // personne pour les réclamer
-    expect(purgees).toHaveLength(16)
-    expect(purgees.map((c) => c.id)).toContain('maman')
+    expect(ecran.emitted('purgerSuppressions')).toHaveLength(1)
   })
 
   it('démonter après une annulation n émet aucune purge', async () => {
@@ -588,7 +585,7 @@ describe('la version affichée', () => {
 describe('le bloc d état, à lire au téléphone', () => {
   it('compte les mots, les visibles, et les photos et voix de la famille depuis la configuration', async () => {
     // Pas de cloud, donc aucune visibilité à distance : quand la mère appelle, ce bloc est
-    // ce qu'elle lit à le pÃ¨re. Les chiffres viennent de l'inventaire, jamais recomptés à l'écran.
+    // ce qu'elle lit à le père. Les chiffres viennent de l'inventaire, jamais recomptés à l'écran.
     const avecMedias: Configuration = {
       ...CONFIGURATION_DEMO,
       contextes: CONFIGURATION_DEMO.contextes.map((contexte) => ({
@@ -1024,5 +1021,55 @@ describe('créer, renommer et supprimer un contexte (P11)', () => {
 
     expect(ecran.find('[data-nouveau-contexte]').exists()).toBe(false)
     expect(ecran.get('[data-contextes-au-max]').text()).toContain("l'écran de l'enfant")
+  })
+})
+
+describe('quand la tablette n a pas pu lire la base', () => {
+  it('prévient le parent que rien n est enregistré, et que ses mots ne sont pas effacés', () => {
+    const ecran = monter(null, CONFIGURATION_DEMO, '', true, [], [], true)
+
+    const bandeau = ecran.get('[data-depot-illisible]')
+    expect(bandeau.text()).toContain('Ils sont sans doute toujours là')
+    expect(bandeau.text()).toContain("Rien ne s'enregistre")
+  })
+
+  it('désactive la sauvegarde et dit pourquoi, sans rien émettre', async () => {
+    const ecran = monter(null, CONFIGURATION_DEMO, '', true, [], [], true)
+    await ecran.get('[data-onglet="sauvegarde"]').trigger('click')
+
+    expect(ecran.get('[data-sauvegarder]').attributes('disabled'), 'le bouton de sauvegarde reste actif').toBeDefined()
+    expect(ecran.get('[data-sauvegarde-impossible]').text()).toBe(
+      "La tablette n'arrive pas à ouvrir vos mots : une sauvegarde faite maintenant ne les contiendrait pas.",
+    )
+    await ecran.get('[data-sauvegarder]').trigger('click')
+    expect(ecran.emitted('sauvegarder')).toBeUndefined()
+  })
+
+  it('ajoute une phrase à la confirmation de « Tout effacer », absente quand la base est lue', async () => {
+    const illisible = monter(null, CONFIGURATION_DEMO, '', true, [], [], true)
+    await illisible.get('[data-onglet="sauvegarde"]').trigger('click')
+    await illisible.get('[data-demander-effacement]').trigger('click')
+    expect(illisible.get('[data-effacement-base-illisible]').text()).toBe(
+      "Essayez d'abord « Réessayer ». Les mots que la tablette n'arrive pas à ouvrir seront effacés.",
+    )
+
+    const normal = monter()
+    await normal.get('[data-onglet="sauvegarde"]').trigger('click')
+    await normal.get('[data-demander-effacement]').trigger('click')
+    expect(normal.find('[data-effacement-base-illisible]').exists()).toBe(false)
+  })
+
+  it('propose de réessayer, sans rien faire de plus', async () => {
+    const ecran = monter(null, CONFIGURATION_DEMO, '', true, [], [], true)
+
+    await ecran.get('[data-relire-depot]').trigger('click')
+
+    expect(ecran.emitted('relireLeDepot')).toHaveLength(1)
+  })
+
+  it('ne dit rien quand la base se lit', () => {
+    const ecran = monter()
+
+    expect(ecran.find('[data-depot-illisible]').exists()).toBe(false)
   })
 })

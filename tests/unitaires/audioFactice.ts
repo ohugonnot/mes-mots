@@ -1,20 +1,27 @@
 /**
  * Faux élément audio. happy-dom ne lit aucun son, et un vrai MP3 rendrait les tests
- * lents et intermittents. Sert de sonde : ce qui a été créé, coupé, refusé.
+ * lents et intermittents. Sert de sonde : ce qui a été lancé, coupé, refusé.
  */
 export class AudioFactice {
   static creees: AudioFactice[] = []
+  /** Les sources lancées, dans l'ordre : un même élément en dit plusieurs. */
+  static lectures: string[] = []
   static refuseDeJouer = false
 
-  paused = false
-  currentTime = 0
+  paused = true
   volume = 1
+  src = ''
+  error = null
+  onended: (() => void) | null = null
+  onerror: (() => void) | null = null
 
-  constructor(readonly src: string) {
+  constructor() {
     AudioFactice.creees.push(this)
   }
 
   play(): Promise<void> {
+    this.paused = false
+    AudioFactice.lectures.push(this.src)
     return AudioFactice.refuseDeJouer
       ? Promise.reject(new Error('son introuvable'))
       : Promise.resolve()
@@ -26,6 +33,7 @@ export class AudioFactice {
 
   static reinitialiser(): void {
     AudioFactice.creees = []
+    AudioFactice.lectures = []
     AudioFactice.refuseDeJouer = false
   }
 }

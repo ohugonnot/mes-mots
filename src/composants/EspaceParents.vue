@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { langue, langueDesMots, t, type Langue } from '../textes'
+import { etatDeLaVoix, LecteurAudio, type EtatDeLaVoix } from '../domaine/lecteurAudio'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import EditeurCase from './EditeurCase.vue'
 import VignetteCase from './VignetteCase.vue'
@@ -33,6 +35,11 @@ import { utiliserPhotoDeCase } from '../composables/photoDeCase'
 import { estimerStockage } from '../domaine/depot'
 import { formaterTaille } from '../domaine/taille'
 
+const LANGUES: { code: Langue; nom: string }[] = [
+  { code: 'fr', nom: 'Français' },
+  { code: 'en', nom: 'English' },
+]
+
 const VERSION = __VERSION_CONSTRUITE__
 
 const effacementDemande = ref(false)
@@ -54,31 +61,41 @@ function redemarrerMaintenant() {
   location.reload()
 }
 
+const annonceVersionPrete = () => t('Nouvelle version prête.')
+
+/** Le service worker ne devient actif qu'une fois tout téléchargé : c'est la promesse exacte
+ *  que la famille veut vérifier avant de partir sans réseau. */
+const pretSansConnexion = ref(false)
+void navigator.serviceWorker?.ready?.then(() => (pretSansConnexion.value = true))
+
 /**
  * Demande au service worker d'aller voir s'il existe une version plus récente. Sans réseau,
  * il n'y a rien à chercher et on le dit plutôt que de laisser un bouton sans effet.
  */
 async function verifierMiseAJour() {
   if (!navigator.onLine) {
-    etatMiseAJour.value = "Pas de connexion : la tablette se mettra à jour toute seule au prochain lancement connecté."
+    etatMiseAJour.value = t("Pas de connexion : la tablette se mettra à jour toute seule au prochain lancement connecté.")
     return
   }
-  etatMiseAJour.value = 'Recherche…'
+  etatMiseAJour.value = t('Recherche…')
   try {
     const enregistrement = await navigator.serviceWorker?.getRegistration()
     if (!enregistrement) {
-      etatMiseAJour.value = "L'application n'est pas installée sur cet appareil : la page se recharge simplement."
+      etatMiseAJour.value = t("L'application n'est pas installée sur cet appareil : la page se recharge simplement.")
       return
     }
     await enregistrement.update()
     // elle a pu prendre la main pendant l'attente : ne pas écraser « prête » par « déjà à jour »
-    if (props.nouvelleVersionPrete) return
+    if (props.nouvelleVersionPrete) {
+      etatMiseAJour.value = annonceVersionPrete()
+      return
+    }
     etatMiseAJour.value =
       enregistrement.installing || enregistrement.waiting
-        ? "Nouvelle version trouvée, elle s'installe."
-        : 'Cette tablette a déjà la dernière version.'
+        ? t("Nouvelle version trouvée, elle s'installe.")
+        : t('Cette tablette a déjà la dernière version.')
   } catch {
-    etatMiseAJour.value = "La vérification a échoué. Réessayez quand la connexion sera meilleure."
+    etatMiseAJour.value = t("La vérification a échoué. Réessayez quand la connexion sera meilleure.")
   }
 }
 
@@ -90,8 +107,19 @@ async function verifierMiseAJour() {
  */
 const deplacement = ref<{ contenu: CaseCommunication; idPlanche: string } | null>(null)
 
+/**
+ * Sur la planche « J'ai mal », un mot tient à sa région du corps. Parti ailleurs, il laisserait
+ * une région muette ; venu d'ailleurs, il n'aurait aucune région et disparaîtrait du dessin.
+ */
+const deplacementImpossible = computed(() => {
+  const idDepart = deplacement.value?.idPlanche
+  if (!idDepart || idDepart === plancheChoisie.value.id) return false
+  const depart = toutesLesPlanches(props.configuration).find((planche) => planche.id === idDepart)
+  return !!depart?.ext_mesmots_silhouette || !!plancheChoisie.value.ext_mesmots_silhouette
+})
+
 function poserLaCase(ligne: number, colonne: number) {
-  if (!deplacement.value) return
+  if (!deplacement.value || deplacementImpossible.value) return
   emit('deplacer', deplacement.value.idPlanche, deplacement.value.contenu.id, plancheChoisie.value.id, ligne, colonne)
   deplacement.value = null
 }
@@ -108,8 +136,8 @@ const aLibre = (planche: Planche) => planche.grid.order.some((ligne) => ligne.in
 const aSaute = computed(() => pageDuSaut.value !== null && pageDuSaut.value === indexPageAffichee.value)
 const invitationAjout = computed(() =>
   aSaute.value
-    ? `Cette page était pleine. Voici la page ${indexPageAffichee.value + 1}, touchez la place du nouveau mot.`
-    : 'Touchez la place du nouveau mot, sur cette page ou sur une autre.',
+    ? t('Cette page était pleine. Voici la page {0}, touchez la place du nouveau mot.', indexPageAffichee.value + 1)
+    : t('Touchez la place du nouveau mot, sur cette page ou sur une autre.'),
 )
 
 function commencerAjout() {
@@ -178,6 +206,8 @@ const props = defineProps<{
   /** Ce que l'enfant a demandé aujourd'hui, avec l'heure. Vidé à minuit. */
   journal: EntreeJournal[]
   erreurEnregistrement: string
+  /** La tablette n'a pas pu lire la base : la démo s'affiche et rien ne s'enregistre. */
+  depotIllisible: boolean
 }>()
 const emit = defineEmits<{
   reglerRetourAutomatique: [actif: boolean]
@@ -186,6 +216,7 @@ const emit = defineEmits<{
   reglerAnimations: [actif: boolean]
   reglerEnchainement: [actif: boolean]
   reglerCorpsAToucher: [actif: boolean]
+  reglerLangue: [langue: Langue]
   changerForme: [forme: FormeDeGrille]
   basculer: [idPlanche: string, idCase: string]
   ajouter: [
@@ -229,7 +260,8 @@ const emit = defineEmits<{
    * la pile d'annulation vit et meurt avec ce composant, donc c'est à sa fermeture, jamais
    * avant, que leur perte devient définitive. Effacer les blobs plus tôt casserait « Annuler ».
    */
-  purgerSuppressions: [casesSupprimees: CaseCommunication[]]
+  purgerSuppressions: []
+  relireLeDepot: []
   fermer: []
 }>()
 
@@ -238,7 +270,7 @@ const emit = defineEmits<{
 watch(
   () => props.nouvelleVersionPrete,
   (prete) => {
-    if (prete) etatMiseAJour.value = 'Nouvelle version prête.'
+    if (prete) etatMiseAJour.value = annonceVersionPrete()
   },
 )
 
@@ -292,7 +324,7 @@ async function surChoixImageContexte(evenement: Event) {
     emit('imageDeContexte', contexteChoisi.value.id, await redimensionnerImage(fichier))
   } catch (cause) {
     console.error('image de contexte illisible', cause)
-    erreurImageContexte.value = "Cette image n'a pas pu être lue. Choisissez-en une autre."
+    erreurImageContexte.value = t("Cette image n'a pas pu être lue. Choisissez-en une autre.")
   }
 }
 
@@ -375,7 +407,7 @@ function validerFormulaireContexte() {
   if (!saisie) return
   const nom = saisie.nom.trim()
   if (!nom) {
-    erreurContexte.value = 'Donnez un nom à ce contexte.'
+    erreurContexte.value = t('Donnez un nom à ce contexte.')
     return
   }
   // `cible` porte le contexte affiché même en création : ne l'exclure qu'au renommage,
@@ -383,7 +415,7 @@ function validerFormulaireContexte() {
   const exclu = saisie.mode === 'renommer' ? saisie.cible : undefined
   const homonyme = contexteDuMemeNom(props.configuration, nom, exclu)
   if (homonyme) {
-    erreurContexte.value = `« ${homonyme.name} » existe déjà. Donnez un autre nom, sinon les deux boutons se ressemblent et l'enfant ne les distingue pas.`
+    erreurContexte.value = t("« {0} » existe déjà. Donnez un autre nom, sinon les deux boutons se ressemblent et l'enfant ne les distingue pas.", homonyme.name)
     return
   }
   if (saisie.mode === 'nouveau') {
@@ -447,7 +479,7 @@ const indexPageAffichee = computed(() =>
   Math.min(Math.max(indexPageChoisie.value, 0), pagesAffichees.value.length - 1),
 )
 const plancheChoisie = computed(() => pagesAffichees.value[indexPageAffichee.value] ?? props.configuration.barre)
-const rangDePage = computed(() => `Page ${indexPageAffichee.value + 1} sur ${pagesAffichees.value.length}`)
+const rangDePage = computed(() => t('Page {0} sur {1}', indexPageAffichee.value + 1, pagesAffichees.value.length))
 
 /** Change de page si la voisine existe. Même bord qu'à l'écran de l'enfant : pas de bouclage. */
 function changerDePageParent(pas: 1 | -1): boolean {
@@ -476,9 +508,9 @@ onUnmounted(oublierGlissade)
 /** Repère pour le parent : cette page n'existe pas encore pour l'enfant. */
 const pageMasqueeEntierement = computed(() => !pageAtteignable(plancheChoisie.value))
 
-const REGLAGES_MENACES =
-  "Le système peut effacer vos réglages s'il manque de place. Enregistrez une sauvegarde " +
-  "et gardez le fichier ailleurs que sur la tablette."
+const reglagesMenaces = () =>
+  t("Le système peut effacer vos réglages s'il manque de place. Enregistrez une sauvegarde " +
+  "et gardez le fichier ailleurs que sur la tablette.")
 
 /**
  * Le danger le plus probable n'est pas le manque de place, c'est le navigateur : iPhone et
@@ -486,10 +518,11 @@ const REGLAGES_MENACES =
  * que les applications posées sur l'écran d'accueil. Le dire ici, où le parent travaille,
  * vaut mieux que de l'écrire dans un mail qu'il aura oublié.
  */
-const PAS_INSTALLEE =
-  "L'application n'est pas installée sur cet appareil. Posez-la sur l'écran d'accueil : " +
+const pasInstallee = () =>
+  t("L'application n'est pas installée sur cet appareil. Posez-la sur l'écran d'accueil : " +
   "tant qu'elle reste dans le navigateur, iPhone et iPad effacent les données des sites " +
-  "qu'on n'ouvre pas pendant une semaine. Enregistrez aussi une sauvegarde."
+  "qu'on n'ouvre pas pendant une semaine. Faites d'abord une sauvegarde, installez l'application, " +
+  "puis restaurez la sauvegarde : l'application installée s'ouvre vide.")
 
 /**
  * On parcourt `grid.order`, jamais la liste des cases : ici il faut voir les masquées,
@@ -521,7 +554,7 @@ const etat = computed(() => {
   }
 })
 /** « 1 photo », « 2 photos » : le pluriel câblé en dur donnait « 1 photos » à un parent. */
-const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? 's' : ''}`
+const pluriel = (n: number, mot: string) => `${n} ${t(n > 1 ? `${mot}s` : mot)}`
 const stockage = ref<{ utilise: number; quota: number } | null>(null)
 onMounted(async () => {
   stockage.value = await estimerStockage()
@@ -534,15 +567,15 @@ onMounted(async () => {
 const aSauvegarder = computed(() => props.configuration.reglages.modifieDepuisSauvegarde === true)
 const verdictSauvegarde = computed(() =>
   aSauvegarder.value
-    ? "Des changements n'ont pas encore été mis dans un fichier de sauvegarde."
-    : "Rien n'a changé depuis votre dernière sauvegarde.",
+    ? t("Des changements n'ont pas encore été mis dans un fichier de sauvegarde.")
+    : t("Rien n'a changé depuis votre dernière sauvegarde."),
 )
 
 const verdictStockage = computed(() => {
-  if (!props.installee) return PAS_INSTALLEE
-  if (props.stockagePersistant === true) return 'Le système garde vos réglages.'
-  if (props.stockagePersistant === false) return REGLAGES_MENACES
-  return 'Le système vérifie encore si vos réglages seront gardés.'
+  if (!props.installee) return pasInstallee()
+  if (props.stockagePersistant === true) return t('Le système garde vos réglages.')
+  if (props.stockagePersistant === false) return reglagesMenaces()
+  return t('Le système vérifie encore si vos réglages seront gardés.')
 })
 
 /** Case en cours d'édition, création si `caseExistante` est `null`. */
@@ -595,6 +628,7 @@ function surClicCase(idCase: string) {
   if (appuiRenonce.value) return
   // un déplacement en cours : ce clic désigne la destination, pas une bascule
   if (deplacement.value) {
+    if (deplacementImpossible.value) return
     if (deplacement.value.contenu.id !== idCase) {
       emit('echanger', deplacement.value.idPlanche, deplacement.value.contenu.id, plancheChoisie.value.id, idCase)
     }
@@ -615,7 +649,7 @@ let effacementDuMessage: ReturnType<typeof setTimeout> | null = null
 function annoncerLAjout(mot: string) {
   const numeroDePage = indexPageAffichee.value + 1
   if (numeroDePage <= 1) return
-  messageAjout.value = `${mot} est posé sur la page ${numeroDePage} : l'enfant le trouvera en tournant la page.`
+  messageAjout.value = t("{0} est posé sur la page {1} : l'enfant le trouvera en tournant la page.", mot, numeroDePage)
   if (effacementDuMessage) clearTimeout(effacementDuMessage)
   effacementDuMessage = setTimeout(() => (messageAjout.value = ''), 12_000)
 }
@@ -656,7 +690,7 @@ function annulerSuppression() {
 
 /**
  * Ce qui reste ici n'est plus rattrapable : la pile d'annulation disparaît avec le
- * composant, à App.vue d'effacer les blobs devenus orphelins (P4, P8). Effacer plus tôt,
+ * composant, App.vue balaie alors les photos et les voix que plus aucun mot ne réclame (P4, P8). Effacer plus tôt,
  * dès la suppression elle-même, casserait « Annuler » : une case reviendrait sans photo
  * ni son.
  */
@@ -669,7 +703,37 @@ onUnmounted(() => {
       .filter(({ contexte }) => !props.configuration.contextes.some((e) => e.id === contexte.id))
       .flatMap(({ contexte }) => contexte.pages.flatMap((page) => page.buttons)),
   ]
-  if (perdues.length > 0) emit('purgerSuppressions', perdues)
+  if (perdues.length > 0) emit('purgerSuppressions')
+})
+
+const nomDeLaVoix = () => t(langueDesMots.value === 'en' ? 'anglaise' : 'française')
+const commentInstallerLaVoix = () =>
+  t(
+    'Dans les réglages de la tablette, cherchez « synthèse vocale » (Android) ou « contenu énoncé » (iPad), et téléchargez la voix {0}.',
+    nomDeLaVoix(),
+  )
+const phraseDeLaVoix = computed<Record<EtatDeLaVoix, string>>(() => ({
+  presente: t('Les mots sans enregistrement sont lus par la voix {0} de cette tablette.', nomDeLaVoix()),
+  inconnue:
+    t(
+      "Les mots sans enregistrement sont lus par la voix de la tablette. Essayez-la : si vous n'entendez rien, dans les réglages de la tablette, cherchez « synthèse vocale » (Android) ou « contenu énoncé » (iPad), et téléchargez la voix {0}.",
+      nomDeLaVoix(),
+    ),
+  'autre-langue':
+    `${t("Cette tablette n'a pas de voix {0} : les mots sans enregistrement risquent de rester muets.", nomDeLaVoix())} ${commentInstallerLaVoix()}`,
+  absente:
+    t('Cette tablette ne sait pas lire un texte : les mots sans enregistrement restent muets. Enregistrez votre voix sur ces mots.'),
+}))
+const lecteurEssai = new LecteurAudio()
+const etatVoix = ref(etatDeLaVoix())
+const relireLEtatDeLaVoix = () => (etatVoix.value = etatDeLaVoix())
+watch(langueDesMots, relireLEtatDeLaVoix)
+watch(langue, () => (etatMiseAJour.value = props.nouvelleVersionPrete ? annonceVersionPrete() : ''))
+// la liste des voix arrive en retard sur Chrome
+onMounted(() => globalThis.speechSynthesis?.addEventListener?.('voiceschanged', relireLEtatDeLaVoix))
+onUnmounted(() => {
+  globalThis.speechSynthesis?.removeEventListener?.('voiceschanged', relireLEtatDeLaVoix)
+  lecteurEssai.couper()
 })
 </script>
 
@@ -688,9 +752,9 @@ onUnmounted(() => {
          connaître ce nombre. Ici il n'y a plus de nombre à connaître. -->
     <div class="tete-collee">
       <header class="entete">
-        <h1>Espace parents</h1>
+        <h1>{{ t('Espace parents') }}</h1>
         <button type="button" class="terminer" data-fermer-parents @click="emit('fermer')">
-          Terminé
+          {{ t('Terminé') }}
         </button>
       </header>
 
@@ -703,7 +767,7 @@ onUnmounted(() => {
           data-onglet="mots"
           @click="onglet = 'mots'"
         >
-          Les mots
+          {{ t('Les mots') }}
         </button>
         <button
           type="button"
@@ -713,7 +777,7 @@ onUnmounted(() => {
           data-onglet="sauvegarde"
           @click="onglet = 'sauvegarde'"
         >
-          Sauvegarde
+          {{ t('Sauvegarde') }}
         </button>
         <button
           type="button"
@@ -723,7 +787,7 @@ onUnmounted(() => {
           data-onglet="reglages"
           @click="onglet = 'reglages'"
         >
-          Réglages
+          {{ t('Réglages') }}
         </button>
       </nav>
 
@@ -734,18 +798,19 @@ onUnmounted(() => {
       <template v-if="onglet === 'mots'">
         <div v-if="deplacement" class="bandeau-mode">
           <div class="bandeau-deplacement" data-bandeau-deplacement>
-            <span>
-              Touchez la place de {{ deplacement.contenu.label }}, sur cette page ou sur une
-              autre. Sur un mot déjà posé, les deux échangent leur place ; personne d'autre ne
-              bouge.
+            <span v-if="deplacementImpossible" data-deplacement-impossible>
+              {{ t('Les mots de la planche du corps ne changent pas de page : chacun tient à un endroit du corps. Revenez à la page de {0}, ou annulez.', deplacement.contenu.label) }}
+            </span>
+            <span v-else>
+              {{ t("Touchez la place de {0}, sur cette page ou sur une autre. Sur un mot déjà posé, les deux échangent leur place ; personne d'autre ne bouge.", deplacement.contenu.label) }}
               <!-- La notice appelle « ne jamais déplacer un mot connu » la règle la plus
                    importante de l'application. Le bandeau, lui, rassurait. -->
               <strong v-if="!deplacement.contenu.hidden" data-avertissement-deplacement>
-                Ce mot est déjà affiché : l'enfant le cherchera à son ancienne place.
+                {{ t("Ce mot est déjà affiché : l'enfant le cherchera à son ancienne place.") }}
               </strong>
             </span>
             <button type="button" data-annuler-deplacement @click="deplacement = null">
-              Annuler
+              {{ t('Annuler') }}
             </button>
           </div>
         </div>
@@ -756,15 +821,25 @@ onUnmounted(() => {
           <div class="bandeau-deplacement" data-bandeau-ajout>
             <span v-if="ajout === 'choix'" data-invitation-ajout>{{ invitationAjout }}</span>
             <span v-else data-plus-de-place>
-              Il n'y a plus de place ici. Supprimez un mot pour en libérer une, ou choisissez un
-              autre contexte.
+              {{ t("Il n'y a plus de place ici. Supprimez un mot pour en libérer une, ou choisissez un autre contexte.") }}
             </span>
             <button type="button" data-annuler-ajout @click="ajout = 'inactif'">
-              {{ ajout === 'choix' ? 'Annuler' : 'Fermer' }}
+              {{ ajout === 'choix' ? t('Annuler') : t('Fermer') }}
             </button>
           </div>
         </div>
       </template>
+    </div>
+
+    <!-- Dans le flux, sous le bloc collé : toujours là tant que la base est illisible, sans
+         occuper la hauteur d'un téléphone une fois qu'on a fait défiler. -->
+    <div v-if="depotIllisible" class="depot-illisible" data-depot-illisible role="alert">
+      <p>
+        {{ t("La tablette n'arrive pas à ouvrir vos mots. Ils sont sans doute toujours là : touchez « Réessayer ». Rien ne s'enregistre tant que ce message est affiché.") }}
+      </p>
+      <button type="button" class="bouton-contour" data-relire-depot @click="emit('relireLeDepot')">
+        {{ t('Réessayer') }}
+      </button>
     </div>
 
     <template v-if="onglet === 'mots'">
@@ -777,7 +852,7 @@ onUnmounted(() => {
            dedans. Il porte maintenant le dernier mot dit, donc il répond déjà à la question
            des jours ordinaires. Le dernier mot et pas un nombre : pas de comptage. -->
       <summary>
-        Ce qu'il a dit aujourd'hui
+        {{ t("Ce qu'il a dit aujourd'hui") }}
         <span v-if="dernierDit" class="dernier-dit" data-dernier-dit>
           <span v-if="casesParMot.get(dernierDit.mot)" class="vignette-journal petite">
             <VignetteCase :contenu="casesParMot.get(dernierDit.mot)!" />
@@ -787,7 +862,7 @@ onUnmounted(() => {
         </span>
       </summary>
       <p v-if="!props.journal.length" class="aide" data-journal-vide>
-        Rien encore aujourd'hui. La liste se vide toute seule chaque nuit.
+        {{ t("Rien encore aujourd'hui. La liste se vide toute seule chaque nuit.") }}
       </p>
       <!-- Découpé par heure : c'est le seul repère que ces données portent, et sans lui la
            journée est un mur de lignes identiques qu'on ne traverse pas. Les heures
@@ -811,7 +886,7 @@ onUnmounted(() => {
     </details>
 
     <label class="selecteur">
-      Contexte à modifier
+      {{ t('Contexte à modifier') }}
       <select v-model="idContexteChoisi" data-selecteur-planche>
         <option v-for="choix in choixSelecteur" :key="choix.id" :value="choix.id">
           {{ choix.name }}
@@ -823,7 +898,7 @@ onUnmounted(() => {
          gestes rares, et empilés sur un téléphone ils repoussaient la grille des mots,
          qui est ce qu'on vient faire ici, sous la ligne de flottaison. -->
     <details class="repli-contexte" data-actions-contexte>
-      <summary>Gérer les contextes</summary>
+      <summary>{{ t('Gérer les contextes') }}</summary>
       <div v-if="!formulaireContexte" class="actions-contexte">
       <button
         v-if="placeLibrePourUnContexte"
@@ -831,7 +906,7 @@ onUnmounted(() => {
         data-nouveau-contexte
         @click="ouvrirFormulaireContexte('nouveau')"
       >
-        Nouveau contexte
+        {{ t('Nouveau contexte') }}
       </button>
       <button
         v-if="contexteChoisi"
@@ -839,7 +914,7 @@ onUnmounted(() => {
         data-renommer-contexte
         @click="ouvrirFormulaireContexte('renommer')"
       >
-        Renommer
+        {{ t('Renommer') }}
       </button>
       <button
         v-if="contexteChoisi && configuration.contextes.length > 1"
@@ -847,14 +922,14 @@ onUnmounted(() => {
         data-supprimer-contexte
         @click="suppressionContexteDemandee = true"
       >
-        Supprimer ce contexte
+        {{ t('Supprimer ce contexte') }}
       </button>
       <!-- L'enfant ne lit pas : sans image, deux mondes ne se distinguent que par un mot
            écrit en haut de son écran. Les contextes livrés en ont une, ceux que la famille
            crée n'en ont aucune tant qu'elle n'en choisit pas. -->
       <label v-if="contexteChoisi" class="bouton-image-contexte">
         <img v-if="imageDuContexteChoisi" :src="imageDuContexteChoisi" alt="" @error="echecImageContexte" />
-        {{ imageDuContexteChoisi ? "Changer l'image" : 'Ajouter une image' }}
+        {{ imageDuContexteChoisi ? t("Changer l'image") : t('Ajouter une image') }}
         <input
           type="file"
           accept="image/*"
@@ -867,8 +942,7 @@ onUnmounted(() => {
         {{ erreurImageContexte }}
       </p>
         <p v-if="!placeLibrePourUnContexte" class="aide" data-contextes-au-max>
-          {{ CONTEXTES_MAXIMUM }} contextes au maximum : au-delà, leurs boutons ne tiennent
-          plus en haut de l'écran de l'enfant.
+          {{ t("{0} contextes au maximum : au-delà, leurs boutons ne tiennent plus en haut de l'écran de l'enfant.", CONTEXTES_MAXIMUM) }}
         </p>
       </div>
 
@@ -876,16 +950,16 @@ onUnmounted(() => {
            le repli à chaque validation et cachait l'image qu'on venait de choisir -->
       <div v-else class="formulaire-contexte" data-formulaire-contexte>
         <label class="selecteur">
-          {{ formulaireContexte.mode === 'nouveau' ? 'Nom du nouveau contexte' : 'Nouveau nom' }}
+          {{ formulaireContexte.mode === 'nouveau' ? t('Nom du nouveau contexte') : t('Nouveau nom') }}
           <input v-model="formulaireContexte.nom" type="text" data-champ-nom-contexte />
         </label>
         <p v-if="erreurContexte" class="erreur-contexte" data-erreur-contexte>{{ erreurContexte }}</p>
         <div class="boutons-contexte">
           <button type="button" data-annuler-formulaire-contexte @click="formulaireContexte = null">
-            Annuler
+            {{ t('Annuler') }}
           </button>
           <button type="button" class="principale" data-valider-contexte @click="validerFormulaireContexte">
-            Enregistrer
+            {{ t('Enregistrer') }}
           </button>
         </div>
       </div>
@@ -893,9 +967,7 @@ onUnmounted(() => {
 
     <div v-if="suppressionContexteDemandee && contexteChoisi" class="confirmation-contexte" data-confirmation-contexte>
       <p>
-        {{ contexteChoisi.name }} et ses {{ pluriel(motsDuContexteChoisi, 'mot') }} seront supprimés,
-        avec leurs photos et leurs voix. Les contextes suivants avanceront d'une place en
-        haut de l'écran de l'enfant, qui devra réapprendre où ils sont.
+        {{ t("{0} et ses {1} seront supprimés, avec leurs photos et leurs voix. Les contextes suivants avanceront d'une place en haut de l'écran de l'enfant, qui devra réapprendre où ils sont.", contexteChoisi.name, pluriel(motsDuContexteChoisi, 'mot')) }}
       </p>
       <div class="boutons-contexte">
         <button
@@ -904,7 +976,7 @@ onUnmounted(() => {
           data-annuler-suppression-contexte
           @click="suppressionContexteDemandee = false"
         >
-          Garder ce contexte
+          {{ t('Garder ce contexte') }}
         </button>
         <button
           type="button"
@@ -912,7 +984,7 @@ onUnmounted(() => {
           data-confirmer-suppression-contexte
           @click="confirmerSuppressionContexte"
         >
-          Supprimer quand même
+          {{ t('Supprimer quand même') }}
         </button>
       </div>
     </div>
@@ -928,7 +1000,7 @@ onUnmounted(() => {
         :class="{ inutile: indexPageAffichee === 0 }"
         :disabled="indexPageAffichee === 0"
         data-page-precedente
-        aria-label="Page précédente"
+        :aria-label="t('Page précédente')"
         @click="allerVersLaPage(-1)"
       >
         ◀
@@ -940,7 +1012,7 @@ onUnmounted(() => {
         :class="{ inutile: indexPageAffichee === pagesAffichees.length - 1 }"
         :disabled="indexPageAffichee === pagesAffichees.length - 1"
         data-page-suivante
-        aria-label="Page suivante"
+        :aria-label="t('Page suivante')"
         @click="allerVersLaPage(1)"
       >
         ▶
@@ -950,12 +1022,12 @@ onUnmounted(() => {
            « + » sur une case vide reste : ce bouton ne remplace pas le chemin que la notice
            décrit, il le rend trouvable quand la page est pleine. -->
       <button type="button" class="ajouter-mot" data-ajouter-mot @click="commencerAjout">
-        Ajouter un mot
+        {{ t('Ajouter un mot') }}
       </button>
     </div>
 
     <p v-if="pageMasqueeEntierement" class="repere-invisible" data-repere-invisible>
-      Cette page n'est pas encore visible pour l'enfant.
+      {{ t("Cette page n'est pas encore visible pour l'enfant.") }}
     </p>
 
     <div
@@ -996,7 +1068,7 @@ onUnmounted(() => {
               <!-- Seule l'exception se commente : « affiché » sous quatorze cases sur seize
                    ne disait rien et alourdissait la grille. Le mot reste sur les masquées,
                    pour que le pointillé ne soit jamais la seule marque. -->
-              <span v-if="emplacement.contenu.hidden" class="etat">masqué</span>
+              <span v-if="emplacement.contenu.hidden" class="etat">{{ t('masqué') }}</span>
             </button>
             <!-- Pendant un déplacement ou un ajout, seules les destinations restent touchables.
                  La place des actions est gardée pour que la grille ne saute pas sous le doigt.
@@ -1009,7 +1081,7 @@ onUnmounted(() => {
                 :data-modifier-case="emplacement.contenu.id"
                 @click="ouvrirEdition(emplacement.contenu, emplacement.ligne, emplacement.colonne)"
               >
-                Modifier
+                {{ t('Modifier') }}
               </button>
               <button
                 type="button"
@@ -1017,7 +1089,7 @@ onUnmounted(() => {
                 :data-deplacer-case="emplacement.contenu.id"
                 @click="deplacement = { contenu: emplacement.contenu, idPlanche: plancheChoisie.id }"
               >
-                Déplacer
+                {{ t('Déplacer') }}
               </button>
             </div>
           </div>
@@ -1028,10 +1100,10 @@ onUnmounted(() => {
             :class="{ cible: !!deplacement || ajout === 'choix' }"
             :data-ajouter-case="deplacement ? undefined : ''"
             :data-poser-ici="deplacement ? `${emplacement.ligne}-${emplacement.colonne}` : undefined"
-            :aria-label="deplacement ? `Poser ${deplacement.contenu.label} ici` : 'Ajouter un mot ici'"
+            :aria-label="deplacement ? t('Poser {0} ici', deplacement.contenu.label) : t('Ajouter un mot ici')"
             @click="deplacement ? poserLaCase(emplacement.ligne, emplacement.colonne) : ouvrirAjout(emplacement.ligne, emplacement.colonne)"
           >
-            {{ deplacement || ajout === 'choix' ? 'Poser ici' : '+' }}
+            {{ deplacement || ajout === 'choix' ? t('Poser ici') : '+' }}
           </button>
         </template>
       </div>
@@ -1042,6 +1114,28 @@ onUnmounted(() => {
          elles, et un aller-retour d'onglet effaçait le message disant qu'une archive est
          illisible, sans que le parent l'ait fermé. -->
     <section v-show="onglet === 'reglages'" class="pied" data-onglet-reglages>
+      <!-- En tête, et chaque langue écrite dans la sienne : on vient ici parce qu'on ne lit
+           pas l'autre. -->
+      <fieldset class="choix-langue" data-choix-langue>
+        <legend>Langue / Language</legend>
+        <button
+          v-for="choix in LANGUES"
+          :key="choix.code"
+          type="button"
+          class="onglet"
+          :class="{ actif: langue === choix.code }"
+          :aria-pressed="langue === choix.code"
+          :lang="choix.code"
+          :data-langue="choix.code"
+          @click="langue !== choix.code && emit('reglerLangue', choix.code)"
+        >
+          {{ choix.nom }}
+        </button>
+        <p v-if="langueDesMots !== langue" data-mots-autre-langue>
+          {{ t('Vos mots restent comme vous les avez faits : seuls les textes des parents changent de langue.') }}
+        </p>
+      </fieldset>
+
       <ReglagesParents
         :configuration="props.configuration"
         @regler-retour-automatique="(actif: boolean) => emit('reglerRetourAutomatique', actif)"
@@ -1059,21 +1153,19 @@ onUnmounted(() => {
       <div v-if="formeDemandee && consequenceDemandee" class="voile-effacement">
         <div class="confirmation-effacement" data-confirmation-forme>
           <h3>
-            Changer la grille pour {{ formeDemandee.colonnes }} colonnes et
-            {{ formeDemandee.lignes }} lignes ?
+            {{ t('Changer la grille pour {0} colonnes et {1} lignes ?', formeDemandee.colonnes, formeDemandee.lignes) }}
           </h3>
           <p data-consequence-confirmation>
-            {{ consequenceDemandee }} Aucun mot ne sera perdu. Faites d'abord une sauvegarde si
-            vous voulez pouvoir revenir en arrière.
+            {{ t("{0} Aucun mot ne sera perdu. Faites d'abord une sauvegarde si vous voulez pouvoir revenir en arrière.", consequenceDemandee) }}
           </p>
           <div class="actions-effacement">
             <button type="button" class="secondaire" data-garder-forme @click="renoncerAuChangementDeForme">
-              Garder la grille actuelle
+              {{ t('Garder la grille actuelle') }}
             </button>
             <!-- Pas le rouge de l'effacement : ce geste ne perd aucun mot, et le texte
                  juste au-dessus le dit. -->
             <button type="button" data-confirmer-forme @click="confirmerChangementDeForme">
-              Changer la grille
+              {{ t('Changer la grille') }}
             </button>
           </div>
         </div>
@@ -1082,20 +1174,34 @@ onUnmounted(() => {
       <!-- Ce qui tourne, et non ce que la famille a mis dedans : la version est le seul
            renseignement que le parent vient lire ici. -->
       <section class="bloc">
-        <h2>L'application</h2>
+        <h2>{{ t("L'application") }}</h2>
         <p v-if="props.nouveautes.length" class="verdict" data-nouveautes>
-          La dernière mise à jour a ajouté {{ props.nouveautes.join(', ') }}. Rien de ce que vous
-          aviez n'a été touché.
+          {{ t("La dernière mise à jour a ajouté {0}. Rien de ce que vous aviez n'a été touché.", props.nouveautes.join(', ')) }}
         </p>
         <!-- « quelle version tourne ? » doit se lire à l'écran : un cache de service worker a
              déjà servi une version périmée sans que rien ne le signale -->
-        <p class="version" data-version>Version du {{ VERSION }}</p>
-        <!-- La tablette se met à jour toute seule au lancement, quand elle a du réseau. Ce
+        <p class="version" data-version>{{ t('Version du {0}', VERSION) }}</p>
+        <div class="voix-de-la-tablette">
+          <p data-voix-francaise>{{ phraseDeLaVoix[etatVoix] }}</p>
+          <button
+            v-if="etatVoix !== 'absente'"
+            type="button"
+            class="verifier-maj"
+            data-essayer-voix
+            @click="lecteurEssai.lireTexte(langueDesMots === 'en' ? 'Hello, this is my voice.' : 'Bonjour, voici ma voix.')"
+          >
+            {{ t('Essayer la voix de la tablette') }}
+          </button>
+        </div>
+        <p class="version" data-pret-sans-connexion>
+          {{ t('Prête sans connexion : {0}.', pretSansConnexion ? t('oui') : t("pas encore, laissez l'application ouverte et connectée une minute")) }}
+        </p>
+        <!-- La tablette se met à jour toute seule, quand elle a du réseau. Ce
              bouton sert à ne pas attendre, et surtout à savoir : sans lui, un parent qui a lu
              « c'est corrigé » n'a aucun moyen de vérifier qu'il a bien la version corrigée. -->
         <p class="ligne-maj">
           <button type="button" class="verifier-maj" data-verifier-maj @click="verifierMiseAJour">
-            Vérifier les mises à jour
+            {{ t('Vérifier les mises à jour') }}
           </button>
           <span v-if="etatMiseAJour" class="etat-maj" data-etat-maj>{{ etatMiseAJour }}</span>
           <button
@@ -1105,7 +1211,7 @@ onUnmounted(() => {
             data-redemarrer-maj
             @click="redemarrerMaintenant"
           >
-            Redémarrer maintenant
+            {{ t('Redémarrer maintenant') }}
           </button>
         </p>
       </section>
@@ -1115,14 +1221,14 @@ onUnmounted(() => {
       <!-- L'inventaire avant les boutons : il dit ce qu'il y a à perdre, donc pourquoi
            enregistrer. -->
       <section class="bloc">
-        <h2>Ce qu'il y a sur la tablette</h2>
+        <h2>{{ t("Ce qu'il y a sur la tablette") }}</h2>
         <p class="etat" data-etat-tablette>
-          Sur cette tablette :
-          <span data-etat-mots>{{ pluriel(etat.mots, 'mot') }}</span>, dont
+          {{ t('Sur cette tablette :') }}
+          <span data-etat-mots>{{ pluriel(etat.mots, 'mot') }}</span>{{ t(', dont') }}
           <span data-etat-visibles>{{ pluriel(etat.visibles, 'visible') }}</span> ·
-          <span data-etat-photos>{{ pluriel(etat.photos, 'photo') }}</span> et
-          <span data-etat-voix>{{ etat.voix }} voix</span> de la famille<template v-if="stockage">
-            · <span data-etat-stockage>{{ formaterTaille(stockage.utilise) }} utilisés sur {{ formaterTaille(stockage.quota) }}</span></template>.
+          <span data-etat-photos>{{ pluriel(etat.photos, 'photo') }}</span> {{ t('et') }}
+          <span data-etat-voix>{{ t('{0} voix', etat.voix) }}</span> {{ t('de la famille') }}<template v-if="stockage">
+            · <span data-etat-stockage>{{ t('{0} utilisés sur {1}', formaterTaille(stockage.utilise), formaterTaille(stockage.quota)) }}</span></template>.
         </p>
         <p class="verdict" :class="{ alerte: aSauvegarder }" data-etat-sauvegarde>
           {{ verdictSauvegarde }}
@@ -1135,11 +1241,12 @@ onUnmounted(() => {
       <!-- « Mettre à l'abri » et non « Sauvegarde » : l'onglet porte déjà ce nom, et deux
            titres identiques sur la même page ne repèrent plus rien. -->
       <section class="bloc">
-        <h2>Mettre à l'abri</h2>
+        <h2>{{ t("Mettre à l'abri") }}</h2>
         <div class="actions-rares">
-          <SauvegardeParents :configuration="props.configuration" @sauvegarder="(c) => emit('sauvegarder', c)" />
+          <SauvegardeParents :configuration="props.configuration" :depot-illisible="props.depotIllisible" @sauvegarder="(c) => emit('sauvegarder', c)" />
           <RestaurationParents
             :configuration="props.configuration"
+            :depot-illisible="props.depotIllisible"
             @restaurer="(c, r) => emit('restaurerSauvegarde', c, r)"
             @ajouter-planches="(c, r) => emit('ajouterPlanches', c, r)"
           />
@@ -1148,9 +1255,9 @@ onUnmounted(() => {
              parade classique le jour où la batterie est vide ou la tablette oubliée. -->
         <p class="ligne-maj">
           <button type="button" class="bouton-contour" data-imprimer-planches @click="imprimerLesPlanches">
-            Imprimer les planches
+            {{ t('Imprimer les planches') }}
           </button>
-          <span class="etat-maj">Une feuille par page de mots, à plastifier pour le sac.</span>
+          <span class="etat-maj">{{ t('Une feuille par page de mots, à plastifier pour le sac.') }}</span>
         </p>
       </section>
 
@@ -1164,7 +1271,7 @@ onUnmounted(() => {
           data-demander-effacement
           @click="effacementDemande = true"
         >
-          Effacer toute la configuration
+          {{ t('Effacer toute la configuration') }}
         </button>
 
         <!-- Centrée à l'écran et non dépliée sous le bouton : ouverte en bas de page, la
@@ -1173,18 +1280,19 @@ onUnmounted(() => {
              visible. Comme l'aperçu avant restauration, c'est une fenêtre. -->
         <div v-if="effacementDemande" class="voile-effacement">
           <div class="confirmation-effacement" data-confirmation-effacement>
-            <h3>Effacer toute la configuration ?</h3>
+            <h3>{{ t('Effacer toute la configuration ?') }}</h3>
             <p>
-              Tout sera effacé : les mots ajoutés, les photos, les voix enregistrées et les
-              réglages. La tablette repartira de la configuration d'origine, et rien ne pourra
-              être récupéré. Faites d'abord une sauvegarde si vous voulez pouvoir revenir en arrière.
+              {{ t("Tout sera effacé : les mots ajoutés, les photos, les voix enregistrées et les réglages. La tablette repartira de la configuration d'origine, et rien ne pourra être récupéré. Faites d'abord une sauvegarde si vous voulez pouvoir revenir en arrière.") }}
+            </p>
+            <p v-if="props.depotIllisible" data-effacement-base-illisible>
+              {{ t("Essayez d'abord « Réessayer ». Les mots que la tablette n'arrive pas à ouvrir seront effacés.") }}
             </p>
             <div class="actions-effacement">
               <button type="button" class="secondaire" data-annuler-effacement @click="effacementDemande = false">
-                Annuler
+                {{ t('Annuler') }}
               </button>
               <button type="button" class="effacer" data-confirmer-effacement @click="confirmerEffacement">
-                Effacer définitivement
+                {{ t('Effacer définitivement') }}
               </button>
             </div>
           </div>
@@ -1203,19 +1311,18 @@ onUnmounted(() => {
       <p v-if="messageAjout" class="bandeau-suppression" data-message-ajout>{{ messageAjout }}</p>
 
       <div v-if="dernierContexteSupprime" class="bandeau-suppression" data-bandeau-contexte-supprime>
-        <span>{{ dernierContexteSupprime.contexte.name }} a été supprimé.</span>
-        <button type="button" data-annuler-contexte @click="annulerSuppressionContexte">Annuler</button>
+        <span>{{ t('{0} a été supprimé.', dernierContexteSupprime.contexte.name) }}</span>
+        <button type="button" data-annuler-contexte @click="annulerSuppressionContexte">{{ t('Annuler') }}</button>
       </div>
 
       <div v-if="derniereSuppression" class="bandeau-suppression" data-bandeau-suppression>
         <span>
-          {{ derniereSuppression.caseCommunication.label }} a été supprimé.
+          {{ t('{0} a été supprimé.', derniereSuppression.caseCommunication.label) }}
           <template v-if="annulables.length > 1">
-            {{ annulables.length }} suppressions peuvent encore être annulées,
-            la plus récente d'abord.
+            {{ t("{0} suppressions peuvent encore être annulées, la plus récente d'abord.", annulables.length) }}
           </template>
         </span>
-        <button type="button" data-annuler-suppression @click="annulerSuppression">Annuler</button>
+        <button type="button" data-annuler-suppression @click="annulerSuppression">{{ t('Annuler') }}</button>
       </div>
     </div>
 
@@ -1701,6 +1808,26 @@ onUnmounted(() => {
   color: var(--blanc);
 }
 
+.choix-langue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+}
+
+.choix-langue legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.choix-langue p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* La case qu'on déplace se distingue de toutes les autres : sans ce repère, le parent ne
    sait plus laquelle il a prise, et le bandeau est loin sur un téléphone. */
 .carte .en-deplacement {
@@ -1889,6 +2016,24 @@ onUnmounted(() => {
   background: #fdecea;
   color: #8c1d18;
   font-weight: 600;
+}
+
+.depot-illisible {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 2px solid #b3261e;
+  border-radius: 8px;
+  background: #fdecea;
+  color: #8c1d18;
+  font-weight: 600;
+}
+
+.depot-illisible p {
+  flex: 1 1 220px;
+  margin: 0;
 }
 
 .bandeau-suppression {

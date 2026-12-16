@@ -47,6 +47,8 @@ async function ouvrirEspaceParents(page: Page, avancer = (ms: number) => page.wa
  * avec la même géométrie que la première page de Maison.
  */
 async function poserUnMotSurLaPage2(page: Page): Promise<void> {
+  // la démo est posée dans la base avant l'affichage des cases : sans attendre, on écrivait dans le vide
+  await page.locator('[data-case]').first().waitFor()
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((ok, ko) => {
       const requete = indexedDB.open('mes-mots')
@@ -349,7 +351,7 @@ test.describe('E5 : retour automatique après 30 secondes (T6)', () => {
 
 test.describe('déplacer un mot d une page à l autre', () => {
   test('le mot quitte la première page et se pose sur la seconde', async ({ page }) => {
-    // Vécu par le pÃ¨re : le déplacement ne marchait qu'à l'intérieur d'une page, alors qu'un
+    // Vécu par le père : le déplacement ne marchait qu'à l'intérieur d'une page, alors qu'un
     // contexte peut en avoir plusieurs, et rien ne le disait.
     await page.goto('/')
     await ouvrirEspaceParents(page)

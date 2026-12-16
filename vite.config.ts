@@ -4,7 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 /** Date de construction, affichée dans l'espace parents : « quelle version tourne ? » doit
  *  se répondre en regardant l'écran, pas en fouillant un cache de service worker. */
-const VERSION_CONSTRUITE = new Date().toISOString().slice(0, 16).replace('T', ' ')
+const VERSION_CONSTRUITE = process.env.VERSION_CONSTRUITE ?? new Date().toISOString().slice(0, 16).replace('T', ' ')
 
 /**
  * La tablette sert l'application à la racine de son domaine. La démo publique vit sous
@@ -24,7 +24,7 @@ export default defineConfig({
       manifest: {
         name: 'Mes mots',
         short_name: 'Mes mots',
-        description: "Application de communication",
+        description: "Application de communication par pictogrammes. Picture board that speaks for a child who cannot.",
         lang: 'fr',
         start_url: BASE,
         scope: BASE,
@@ -50,6 +50,7 @@ export default defineConfig({
   ],
   test: {
     environment: 'happy-dom',
+    setupFiles: ['tests/unitaires/enFrancais.ts'],
     include: ['tests/unitaires/**/*.test.ts'],
   },
 })

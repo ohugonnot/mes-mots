@@ -26,15 +26,13 @@ declare global {
 /** Sonde d'observation des sons, injectée par le test et jamais livrée sur la tablette. */
 async function observerLesSons(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const Origine = window.Audio
+    const jouer = HTMLMediaElement.prototype.play
     const journal: SonJoue[] = []
     Object.defineProperty(window, '__sonsEnchaines', { value: journal })
-    Object.defineProperty(window, 'Audio', {
-      value: function (src?: string) {
-        journal.push({ src: src ?? '' })
-        return new Origine(src)
-      },
-    })
+    HTMLMediaElement.prototype.play = function () {
+      journal.push({ src: this.getAttribute('src') ?? '' })
+      return jouer.call(this)
+    }
   })
 }
 

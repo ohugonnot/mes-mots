@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../textes'
 import { computed, onUnmounted, ref } from 'vue'
 import {
   type CaseCommunication,
@@ -96,6 +97,7 @@ function libererApercuPhoto() {
  *  et c'est le plus lent qui gagnait : la photo prise à l'appareil, plus lourde à décoder,
  *  écrasait celle choisie ensuite dans la galerie. */
 let dernierChoixPhoto = 0
+const photoEnPreparation = ref(false)
 
 async function surChoixPhoto(evenement: Event) {
   const entree = evenement.target as HTMLInputElement
@@ -105,6 +107,7 @@ async function surChoixPhoto(evenement: Event) {
 
   const choix = ++dernierChoixPhoto
   erreurPhoto.value = ''
+  photoEnPreparation.value = true
   try {
     const vignette = await redimensionnerImage(fichier)
     if (choix !== dernierChoixPhoto) return
@@ -115,7 +118,9 @@ async function surChoixPhoto(evenement: Event) {
   } catch (cause) {
     if (choix !== dernierChoixPhoto) return
     console.error('photo illisible', cause)
-    erreurPhoto.value = "Cette photo n'a pas pu être lue. Choisissez-en une autre."
+    erreurPhoto.value = t("Cette photo n'a pas pu être lue. Choisissez-en une autre.")
+  } finally {
+    if (choix === dernierChoixPhoto) photoEnPreparation.value = false
   }
 }
 
@@ -146,7 +151,7 @@ const POIDS_SON_MAXIMAL = 2 * 1024 * 1024
 
 /**
  * Poser un fichier son fait ailleurs, à côté de l'enregistrement au micro. Le flux
- * d'échange du projet le réclame : la mère envoie sa sauvegarde, le pÃ¨re corrige depuis son
+ * d'échange du projet le réclame : la mère envoie sa sauvegarde, le père corrige depuis son
  * ordinateur, où il n'a personne devant un micro mais un fichier de synthèse sous la main.
  */
 async function surChoixSon(evenement: Event) {
@@ -157,7 +162,7 @@ async function surChoixSon(evenement: Event) {
 
   erreurSon.value = ''
   if (fichier.size > POIDS_SON_MAXIMAL) {
-    erreurSon.value = `Ce fichier pèse ${formaterTaille(fichier.size)}, c'est trop pour un mot. Raccourcissez-le, ou exportez-le plus léger.`
+    erreurSon.value = t("Ce fichier pèse {0}, c'est trop pour un mot. Raccourcissez-le, ou exportez-le plus léger.", formaterTaille(fichier.size))
     return
   }
   // le vrai format se lit dans les octets : une extension ne prouve rien, et un fichier qui
@@ -165,7 +170,7 @@ async function surChoixSon(evenement: Event) {
   const octets = new Uint8Array(await fichier.arrayBuffer())
   const type = typeDesOctets(octets)
   if (!type?.startsWith('audio/')) {
-    erreurSon.value = "Ce fichier n'est pas un son que la tablette sait lire. Choisissez un MP3, un M4A ou un WebM."
+    erreurSon.value = t("Ce fichier n'est pas un son que la tablette sait lire. Choisissez un MP3, un M4A ou un WebM.")
     return
   }
 
@@ -286,12 +291,12 @@ function arreterLesPistes() {
 async function demarrerEnregistrement() {
   erreurSon.value = ''
   if (typeof MediaRecorder === 'undefined') {
-    erreurSon.value = "L'enregistrement d'un son n'est pas possible sur cet appareil."
+    erreurSon.value = t("L'enregistrement d'un son n'est pas possible sur cet appareil.")
     return
   }
   const format = formatSonSupporte()
   if (!format) {
-    erreurSon.value = "Aucun format d'enregistrement compatible n'a été trouvé sur cet appareil."
+    erreurSon.value = t("Aucun format d'enregistrement compatible n'a été trouvé sur cet appareil.")
     return
   }
 
@@ -306,10 +311,10 @@ async function demarrerEnregistrement() {
     const nom = cause instanceof DOMException ? cause.name : ''
     erreurSon.value =
       nom === 'NotFoundError' || nom === 'DevicesNotFoundError'
-        ? "Aucun micro n'a été trouvé sur cet appareil."
+        ? t("Aucun micro n'a été trouvé sur cet appareil.")
         : nom === 'NotReadableError' || nom === 'TrackStartError'
-          ? 'Le micro est déjà utilisé par une autre application. Fermez-la, puis réessayez.'
-          : "L'accès au micro a été refusé. Autorisez le micro dans les réglages du navigateur pour enregistrer un son."
+          ? t('Le micro est déjà utilisé par une autre application. Fermez-la, puis réessayez.')
+          : t("L'accès au micro a été refusé. Autorisez le micro dans les réglages du navigateur pour enregistrer un son.")
     demarrageEnCours = false
     return
   }
@@ -397,18 +402,27 @@ onUnmounted(() => {
 
 // --- Validation et enregistrement -------------------------------------------
 
+/** Enregistrer maintenant fermerait l'éditeur sans la voix ou la photo que le parent croit avoir posée. */
+const attenteAvantEnregistrer = computed(() =>
+  etatEnregistreur.value === 'enregistrement'
+    ? t("Arrêtez d'abord l'enregistrement de la voix.")
+    : photoEnPreparation.value
+      ? t('La photo se prépare, un instant.')
+      : '',
+)
+
 function enregistrer() {
   const mot = label.value.trim()
   erreurLabel.value = ''
   erreurVocalization.value = ''
 
-  if (mot.length === 0) erreurLabel.value = 'Le mot écrit sur la case est obligatoire.'
+  if (mot.length === 0) erreurLabel.value = t('Le mot écrit sur la case est obligatoire.')
   else if (mot.length > LONGUEUR_MOT_MAXIMALE) {
-    erreurLabel.value = `Le mot ne peut pas dépasser ${LONGUEUR_MOT_MAXIMALE} caractères.`
+    erreurLabel.value = t('Le mot ne peut pas dépasser {0} caractères.', LONGUEUR_MOT_MAXIMALE)
   }
   if (vocalization.value.trim().length === 0) {
     // sinon la case resterait muette au toucher : la même exigence que C1
-    erreurVocalization.value = 'Le texte affiché est obligatoire.'
+    erreurVocalization.value = t('Le texte affiché est obligatoire.')
   }
   if (erreurLabel.value || erreurVocalization.value) return
 
@@ -432,11 +446,11 @@ function enregistrer() {
   <div class="editeur-case" data-editeur-case @click.self="demanderFermeture">
     <div class="panneau">
       <div class="entete">
-        <h2>{{ props.caseExistante ? 'Modifier ce mot' : 'Ajouter un mot' }}</h2>
+        <h2>{{ props.caseExistante ? t('Modifier ce mot') : t('Ajouter un mot') }}</h2>
         <button
           type="button"
           class="fermer"
-          aria-label="Fermer"
+          :aria-label="t('Fermer')"
           data-fermer-editeur
           @click="demanderFermeture"
         >
@@ -445,7 +459,7 @@ function enregistrer() {
       </div>
 
       <div v-if="confirmationFermeture" class="confirmation avertissement" data-confirmation-fermeture>
-        <p>Vos changements ne seront pas gardés si vous fermez maintenant.</p>
+        <p>{{ t('Vos changements ne seront pas gardés si vous fermez maintenant.') }}</p>
         <div class="actions">
           <button
             type="button"
@@ -453,7 +467,7 @@ function enregistrer() {
             data-confirmer-fermeture
             @click="emit('fermer')"
           >
-            Fermer sans garder
+            {{ t('Fermer sans garder') }}
           </button>
           <!-- le geste sûr est celui qui saute aux yeux : on ferme par accident, on ne
                continue pas à modifier par accident -->
@@ -463,16 +477,16 @@ function enregistrer() {
             data-annuler-fermeture
             @click="confirmationFermeture = false"
           >
-            Continuer à modifier
+            {{ t('Continuer à modifier') }}
           </button>
         </div>
       </div>
 
       <div class="colonnes">
       <section class="colonne">
-      <h3>Ce que l'enfant voit</h3>
+      <h3>{{ t("Ce que l'enfant voit") }}</h3>
       <label class="champ">
-        Le mot écrit sur la case
+        {{ t('Le mot écrit sur la case') }}
         <input v-model="label" type="text" :maxlength="LONGUEUR_MOT_MAXIMALE" data-champ-label />
       </label>
       <p v-if="erreurLabel" class="erreur" data-erreur-label>{{ erreurLabel }}</p>
@@ -481,7 +495,7 @@ function enregistrer() {
            sans rien toucher. Les pictogrammes livrés sont des images posées d'avance, pas
            une catégorie que le parent aurait à distinguer. -->
       <fieldset class="voix">
-        <legend>Que montre cette case ?</legend>
+        <legend>{{ t('Que montre cette case ?') }}</legend>
 
         <div class="option">
           <input
@@ -492,7 +506,7 @@ function enregistrer() {
             :disabled="!imageDisponible"
             data-image="image"
           />
-          <label for="image-oui">Une image</label>
+          <label for="image-oui">{{ t('Une image') }}</label>
           <div class="detail">
             <!-- On montre la photo, on ne se contente pas de dire qu'il y en a une : un
                  parent qui ne voit pas ce qu'il a posé la reprend pour rien. -->
@@ -508,7 +522,7 @@ function enregistrer() {
             </div>
             <div class="boutons-fichier">
               <label class="bouton-fichier">
-                Prendre une photo
+                {{ t('Prendre une photo') }}
                 <input
                   type="file"
                   accept="image/*"
@@ -519,7 +533,7 @@ function enregistrer() {
                 />
               </label>
               <label class="bouton-fichier">
-                Choisir une photo
+                {{ t('Choisir une photo') }}
                 <input
                   type="file"
                   accept="image/*"
@@ -540,14 +554,14 @@ function enregistrer() {
             value="aucune"
             data-image="aucune"
           />
-          <label for="image-non">Le mot en grand, sans image</label>
+          <label for="image-non">{{ t('Le mot en grand, sans image') }}</label>
         </div>
 
         <p v-if="erreurPhoto" class="erreur" data-erreur-photo>{{ erreurPhoto }}</p>
       </fieldset>
 
       <fieldset class="palette">
-        <legend>Couleur de la case</legend>
+        <legend>{{ t('Couleur de la case') }}</legend>
         <!-- Une ligne de pastilles à la forme des cases plutôt qu'une liste de huit lignes :
              le parent choisit sur la couleur, pas sur le nom, et le panneau tenait sinon sur
              deux écrans de tablette. Le nom de la famille choisie reste écrit dessous. -->
@@ -558,7 +572,7 @@ function enregistrer() {
               type="radio"
               name="famille"
               :value="famille.nom"
-              :aria-label="famille.nom"
+              :aria-label="t(famille.nom)"
               :data-famille="famille.nom"
             />
             <span
@@ -568,14 +582,14 @@ function enregistrer() {
             ></span>
           </label>
         </div>
-        <p class="famille-choisie" data-famille-choisie>{{ familleChoisie }}</p>
+        <p class="famille-choisie" data-famille-choisie>{{ t(familleChoisie) }}</p>
       </fieldset>
       </section>
 
       <section class="colonne">
-      <h3>Ce que l'enfant entend</h3>
+      <h3>{{ t("Ce que l'enfant entend") }}</h3>
       <label class="champ">
-        Le texte affiché en haut de l'écran
+        {{ t("Le texte affiché en haut de l'écran") }}
         <input v-model="vocalization" type="text" data-champ-vocalization />
       </label>
       <p v-if="erreurVocalization" class="erreur" data-erreur-vocalization>{{ erreurVocalization }}</p>
@@ -583,7 +597,7 @@ function enregistrer() {
       <!-- Une seule question, et sa réponse se lit sans rien toucher. Trois boutons gris de
            même poids ne disaient jamais quelle voix parlait aujourd'hui. -->
       <fieldset class="voix">
-        <legend>Qui parle pour ce mot ?</legend>
+        <legend>{{ t('Qui parle pour ce mot ?') }}</legend>
 
         <div class="option">
           <input
@@ -594,7 +608,7 @@ function enregistrer() {
             :disabled="!voixEnregistreeDisponible"
             data-voix="enregistree"
           />
-          <label for="voix-enregistree">Une voix enregistrée</label>
+          <label for="voix-enregistree">{{ t('Une voix enregistrée') }}</label>
           <div class="detail">
             <!-- On fait entendre, on ne se contente pas de dire qu'il y a un son : un parent
                  qui ne peut pas écouter ce que la tablette dira le réenregistre pour rien. -->
@@ -617,7 +631,7 @@ function enregistrer() {
               data-recommencer-son
               @click="recommencerEnregistrement"
             >
-              Recommencer
+              {{ t('Recommencer') }}
             </button>
             <template v-else>
               <button
@@ -626,10 +640,10 @@ function enregistrer() {
                 data-bouton-enregistrer-son
                 @click="surBoutonEnregistrer"
               >
-                {{ etatEnregistreur === 'enregistrement' ? "Arrêter l'enregistrement" : 'Enregistrer au micro' }}
+                {{ etatEnregistreur === 'enregistrement' ? t("Arrêter l'enregistrement") : t('Enregistrer au micro') }}
               </button>
               <label v-if="etatEnregistreur === 'repos'" class="bouton-fichier">
-                Choisir un fichier
+                {{ t('Choisir un fichier') }}
                 <input
                   type="file"
                   accept="audio/*"
@@ -650,7 +664,7 @@ function enregistrer() {
             value="texte"
             data-voix="texte"
           />
-          <label for="voix-texte">La tablette lit le texte</label>
+          <label for="voix-texte">{{ t('La tablette lit le texte') }}</label>
           <div v-if="litLeTexte" class="detail">
             <!-- Une voix de synthèse ne se juge pas sur sa description : on la fait entendre. -->
             <button
@@ -660,20 +674,19 @@ function enregistrer() {
               data-ecouter-texte
               @click="ecouterLeTexte"
             >
-              Écouter
+              {{ t('Écouter') }}
             </button>
             <p v-else class="aide coude" data-sans-synthese>
-              Cet appareil ne sait pas lire un texte. Enregistrez votre voix pour ce mot.
+              {{ t('Cet appareil ne sait pas lire un texte. Enregistrez votre voix pour ce mot.') }}
             </p>
           </div>
         </div>
 
         <p v-if="litLeTexte && syntheseDisponible()" class="aide" data-voix-tablette>
-          La tablette lira le texte avec sa propre voix.
+          {{ t('La tablette lira le texte avec sa propre voix.') }}
         </p>
         <p v-if="texteChangeSansVoix" class="aide coude" data-texte-sans-voix>
-          Vous avez changé le texte, mais c'est toujours cet enregistrement que la tablette
-          dira. Enregistrez votre voix, ou faites-lui lire le texte.
+          {{ t("Vous avez changé le texte, mais c'est toujours cet enregistrement que la tablette dira. Enregistrez votre voix, ou faites-lui lire le texte.") }}
         </p>
         <p v-if="erreurSon" class="erreur" data-erreur-son>{{ erreurSon }}</p>
       </fieldset>
@@ -682,21 +695,30 @@ function enregistrer() {
       </div>
 
       <details class="repli">
-        <summary>Enchaîner ce mot avec un autre</summary>
+        <summary>{{ t('Enchaîner ce mot avec un autre') }}</summary>
         <label class="champ">
-          Le mot utilisé pour enchaîner deux cases
+          {{ t('Le mot utilisé pour enchaîner deux cases') }}
           <input v-model="extMesmotsEnchaine" type="text" data-champ-enchainement />
         </label>
         <p class="aide">
-          Sert à empiler plusieurs mots dans une phrase plus tard, sans avoir à tout ressaisir.
+          {{ t('Sert à empiler plusieurs mots dans une phrase plus tard, sans avoir à tout ressaisir.') }}
         </p>
       </details>
 
 
 
+      <p v-if="attenteAvantEnregistrer" class="aide" role="status" data-attente-enregistrer>
+        {{ attenteAvantEnregistrer }}
+      </p>
       <div class="actions">
-        <button type="button" class="principale" data-enregistrer-case @click="enregistrer">
-          Enregistrer
+        <button
+          type="button"
+          class="principale"
+          data-enregistrer-case
+          :disabled="!!attenteAvantEnregistrer"
+          @click="enregistrer"
+        >
+          {{ t('Enregistrer') }}
         </button>
       </div>
 
@@ -708,12 +730,11 @@ function enregistrer() {
           data-demander-suppression
           @click="confirmationSuppression = true"
         >
-          Supprimer cette case
+          {{ t('Supprimer cette case') }}
         </button>
         <div v-else class="confirmation" data-confirmation-suppression>
           <p>
-            {{ props.caseExistante.label }} sera supprimée. Son emplacement restera vide et
-            aucune autre case ne bougera.
+            {{ t('{0} sera supprimée. Son emplacement restera vide et aucune autre case ne bougera.', props.caseExistante.label) }}
           </p>
           <div class="actions">
             <button
@@ -722,7 +743,7 @@ function enregistrer() {
               data-annuler-demande-suppression
               @click="confirmationSuppression = false"
             >
-              Annuler
+              {{ t('Annuler') }}
             </button>
             <button
               type="button"
@@ -730,7 +751,7 @@ function enregistrer() {
               data-confirmer-suppression
               @click="emit('supprimer')"
             >
-              Confirmer la suppression
+              {{ t('Confirmer la suppression') }}
             </button>
           </div>
         </div>

@@ -84,6 +84,7 @@ for (const ecran of ECRANS) {
       // un mot coupé ne se reconnaît plus, et c'est l'adulte qui accompagne qui le lit.
       await page.goto('/')
       await page.locator('[data-case]').first().waitFor()
+      await page.evaluate(() => document.fonts.ready)
 
       const mesures = await page.evaluate(() =>
         [...document.querySelectorAll('[data-case]')].flatMap((carte) => {

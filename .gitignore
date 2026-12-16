@@ -10,3 +10,6 @@ playwright-report/
 /captures/
 notice/captures/
 notice/planche-contact-*.png
+# la recette construit ses versions et écrit ses résultats ici
+tests/recette/versions/
+test-results-recette/

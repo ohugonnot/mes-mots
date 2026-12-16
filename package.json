@@ -12,7 +12,8 @@
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "recette": "bash tests/recette/construire-versions.sh && playwright test -c playwright.recette.config.ts"
   },
   "dependencies": {
     "fflate": "^0.8.2",

@@ -3,23 +3,24 @@
 An augmentative and alternative communication (AAC) app for a child who doesn't speak and
 can't read yet. They touch a cell, the tablet says the word.
 
-It is **free**, with no subscription and no in-app purchase, and it will stay that way: the
-code is open source.
+It is a **free, open source alternative to Proloquo2Go, TouchChat or LAMP Words for Life**, for
+a family who needs a simple grid. Those apps cost $250 to $300 on iPad. Mes mots costs nothing:
+no purchase, no subscription, no ads, and the code is open.
 
 It works offline, installs from a link, and **nothing ever leaves the device**: no account,
 no server, no data sent anywhere.
 
 **[Try it in your browser](https://ohugonnot.github.io/mes-mots/)** · [Français](README.md)
 
-The interface, the voices and the parent handbook are in French. Translating the interface is
-a real possibility and a good first contribution: the strings live in the components, and the
-vocabulary lives in a data file.
+The app is in English and in French. It follows the language of the device on first launch, and
+parents can switch at any time in the parent area. In English the words are read by the voice of
+the tablet; the recorded voices and the parent handbook are in French for now.
 
 | | |
 |:--|:--|
-| <img src="docs/captures/a1-ecran-enfant.png" alt="The child's screen: a grid of cells, each with a picture and a word" width="380"> | <img src="docs/captures/i1-douleur.png" alt="The &quot;it hurts&quot; screen: one cell per body part" width="380"> |
+| <img src="docs/captures/en/a1-child-screen.png" alt="The child's screen: a grid of cells, each with a picture and a word" width="380"> | <img src="docs/captures/en/i1-it-hurts.png" alt="The &quot;it hurts&quot; screen: one cell per body part" width="380"> |
 | The child's screen. One cell, one word, one voice. | "It hurts", one cell per body part. |
-| <img src="docs/captures/d1-editeur-entier.png" alt="The cell editor in the parent area" width="380"> | <img src="docs/captures/h1-feuille-papier.png" alt="A board laid out for printing" width="380"> |
+| <img src="docs/captures/en/d1-cell-editor.png" alt="The cell editor in the parent area" width="380"> | <img src="docs/captures/en/h1-paper-board.png" alt="A board laid out for printing" width="380"> |
 | The parent area: what the child sees, what they hear. | The same board on paper, ready to print. |
 
 The parent handbook, twenty-four illustrated chapters, is here:
@@ -45,10 +46,29 @@ boards on paper, back up and restore.
 - **A daily log** tells the parent what the child asked for, with the time, and clears at
   midnight. No statistics, no counting.
 
+## A free alternative to Proloquo2Go, TouchChat and LAMP
+
+| App | Price on iPad, US App Store |
+|:--|:--|
+| **Mes mots** | **$0, no in-app purchase** |
+| [Proloquo2Go](https://apps.apple.com/us/app/id308368164) | $249.99 |
+| [TouchChat HD with WordPower](https://apps.apple.com/us/app/id412351574) | $299.99 |
+| [LAMP Words for Life](https://apps.apple.com/us/app/id551215116) | $299.99 |
+| [Avaz AAC, Lifetime Edition](https://apps.apple.com/us/app/id558161781) | $299.99 |
+| [TD Snap](https://apps.apple.com/us/app/id1072799231) | free download, paid monthly options |
+
+Prices read on the US App Store on 16 December 2026. The names are trademarks of their
+publishers, with which this project has no connection.
+
+Mes mots does not replace everything those apps do: they carry thousands of words and years of
+work by speech therapists. It covers the starting point: one finger, one cell, one word. It also
+lets you try with the child before spending $300.
+
 ## What makes it different
 
-Free and open AAC apps already exist, and good ones: CBoard (backed by UNICEF) and AsTeRICS
-Grid (University of Applied Sciences Technikum Wien). Against those, free is not the promise.
+Free and open AAC apps already exist, and good ones:
+[Cboard](https://www.cboard.io) (backed by UNICEF) and
+[AsTeRICS Grid](https://grid.asterics.eu/) (University of Applied Sciences Technikum Wien). Against those, free is not the promise.
 This is.
 
 **Nothing leaves the device.** No account to create, no server to talk to, no sync. The
@@ -71,16 +91,16 @@ thousand words built by speech therapists over years, of the kind Proloquo2Go, T
 LAMP Words for Life carry. No grammar and no conjugation: you place words, you don't build
 complex sentences. No sync across devices, by choice.
 
-For scale, the apps that do all of that cost between $150 and $300 on iOS in 2026, and up to
-£550 for Grid 3 on desktop. If your child needs what they do, they're worth it. This one is
-for the other case: a simple grid, right now, with nothing paid up front.
+If your child needs what those apps do, they're worth their price. This one is for the other
+case: a simple grid, right now, with nothing paid up front.
 
 ## Install on a tablet
 
 Open the link in Chrome or Edge, then "Install app" from the address bar or the menu. It then
 opens like an app, with no browser chrome, and works in airplane mode.
 
-On iPad, use Share, then "Add to Home Screen".
+On iPad, use Share, then "Add to Home Screen". Do it before adding your own words: the
+installed app opens empty, and iPad erases the data of websites that stay closed for a week.
 
 Once installed it never asks for the network again, except to update itself.
 
@@ -102,6 +122,7 @@ Data follows [Open Board Format](https://www.openboardformat.org/) and lives in 
 npm run typecheck
 npx vitest run                 # pure logic
 npx playwright test            # browser journeys
+npm run recette                # offline, updates, backups: Chromium and WebKit
 ./mutation.sh                  # proof that the tests bite
 ```
 

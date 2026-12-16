@@ -1,7 +1,9 @@
+import { t } from '../textes'
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { entreesDuJour, entreesPerimees, type EntreeJournal } from './journal'
 import { normaliserVolume } from './reglages'
-import { REGLAGES_PAR_DEFAUT, type Configuration, type Contexte, type Planche } from './planche'
+import { REGLAGES_PAR_DEFAUT, identifiantsPersonnalises, type Configuration, type Contexte, type Planche } from './planche'
+import { CONFIGURATION_DEMO } from './plancheDemo'
 
 /**
  * Forme enregistrée avant que les contextes prennent des pages : un contexte y était une
@@ -29,6 +31,8 @@ interface SchemaMesMots extends DBSchema {
   journal: { key: number; value: EntreeJournal }
 }
 
+type Base = IDBPDatabase<SchemaMesMots>
+
 const NOM = 'mes-mots'
 /**
  * 4 et non 3 : la forme de la configuration a changé une fois sans que la base ait besoin
@@ -51,24 +55,80 @@ const CLE_V1 = 'planche'
  * Connexion gardée : la rouvrir à chaque écriture allongeait la fenêtre pendant laquelle
  * un onglet fermé aussitôt après une modification la perdait sans rien dire.
  */
-let connexion: Promise<IDBPDatabase<SchemaMesMots>> | null = null
+let connexion: Promise<Base> | null = null
+let surBaseDepassee: (() => void) | null = null
 
-function ouvrir(): Promise<IDBPDatabase<SchemaMesMots>> {
-  // Une promesse rejetée retenue condamnerait toute la session : avant la mise en cache,
-  // chaque écriture rouvrait, donc un échec passager ne coûtait qu'une écriture. On oublie
-  // donc la connexion dès qu'elle échoue, pour que la tentative suivante reparte à neuf.
-  connexion ??= openDB<SchemaMesMots>(NOM, VERSION, {
+function oublierLaConnexion(): void {
+  const ancienne = connexion
+  connexion = null
+  void ancienne?.then((db) => db.close()).catch(() => undefined)
+}
+
+function ouvrir(): Promise<Base> {
+  if (connexion) return connexion
+  // Une promesse rejetée retenue condamnerait toute la session : on oublie la connexion dès
+  // qu'elle échoue, pour que la tentative suivante reparte à neuf.
+  const ouverture: Promise<Base> = openDB<SchemaMesMots>(NOM, VERSION, {
     upgrade(db) {
       if (!db.objectStoreNames.contains('config')) db.createObjectStore('config')
       if (!db.objectStoreNames.contains('images')) db.createObjectStore('images')
       if (!db.objectStoreNames.contains('sons')) db.createObjectStore('sons')
       if (!db.objectStoreNames.contains('journal')) db.createObjectStore('journal')
     },
+    // un onglet au code plus récent veut monter la base : sans s'écarter, il resterait
+    // bloqué et sa page vide
+    blocking() {
+      oublierLaConnexion()
+      surBaseDepassee?.()
+    },
+    // le navigateur a coupé la connexion (iOS, application passée en arrière-plan)
+    terminated() {
+      if (connexion === ouverture) connexion = null
+    },
   }).catch((cause) => {
-    connexion = null
+    if (connexion === ouverture) connexion = null
     throw cause
   })
-  return connexion
+  connexion = ouverture
+  return ouverture
+}
+
+/**
+ * WebKit n'envoie pas toujours `close` : un appel qui échoue oublie la connexion et repart
+ * une fois. Rejouer une écriture est sûr, une transaction échouée n'a rien écrit et
+ * l'écriture relit le numéro : si une autre page a écrit entre-temps, elle refuse.
+ */
+async function avecBase<T>(operation: (db: Base) => Promise<T>): Promise<T> {
+  try {
+    return await operation(await ouvrir())
+  } catch (cause) {
+    if (!vautUneReouverture(cause)) throw cause
+    oublierLaConnexion()
+    return operation(await ouvrir())
+  }
+}
+
+function vautUneReouverture(cause: unknown): boolean {
+  if (cause instanceof ConfigurationDepassee || cause instanceof DepotNonLu || cause instanceof MediaDejaPresent || sansReponse) return false
+  const nom = (cause as { name?: string } | null)?.name
+  return nom !== 'QuotaExceededError' && nom !== 'VersionError' && nom !== 'DataCloneError'
+}
+
+/** Les écritures de cet onglet passent l'une après l'autre : avec une vérification stricte du
+ *  numéro, deux écritures qui se chevauchent se refuseraient mutuellement. */
+let file: Promise<unknown> = Promise.resolve()
+function enFile<T>(tache: () => Promise<T>): Promise<T> {
+  const siEncoreVivante = async () => {
+    refuserSiSansReponse()
+    return tache()
+  }
+  const suivante = file.then(siEncoreVivante, siEncoreVivante)
+  file = suivante.catch(() => undefined)
+  return new Promise<T>((resolve, reject) => {
+    enAttente.add(reject)
+    suivante.then(resolve, reject).finally(() => enAttente.delete(reject))
+    if (sansReponse) reject(new DepotSansReponse())
+  })
 }
 
 /** Une planche seule devient un contexte d'une seule page, sans rien perdre au passage. */
@@ -122,35 +182,70 @@ function reprendre(enregistree: Configuration | ConfigurationV2): Configuration 
   return completerReglages('contextes' in enregistree ? enregistree : migrerV2VersV3(enregistree))
 }
 
+/** Ce que la lecture a rendu : la configuration de la famille, ou l'aveu qu'elle n'a pas pu la lire. */
+export type Lecture =
+  | { etat: 'lue'; configuration: Configuration }
+  | { etat: 'illisible'; cause: unknown }
+
+const DELAIS_AVANT_NOUVEL_ESSAI_MS = [0, 300, 1200]
+
 /**
- * Rend la configuration enregistrée, ou sème la graine au premier lancement.
+ * Rend la configuration enregistrée, ou sème la graine sur une base vraiment vide.
  *
  * Une configuration plus ancienne est reprise au lieu d'être écrasée : la planche unique
  * de la v1 comme les planches de la v2 deviennent des contextes d'une seule page.
  *
- * Un dépôt indisponible ne doit jamais laisser l'enfant sans ses mots : on retombe sur
- * la graine et on le dit en console. Il perd la persistance, pas sa voix.
+ * Une lecture qui échoue ne se fait JAMAIS passer pour une base vide : elle rend
+ * `illisible`, et plus rien ne s'écrit tant que la base n'a pas été lue. L'appelant affiche
+ * la graine pour que l'enfant garde sa voix, sans jamais la persister.
  */
-export async function chargerConfiguration(graine: Configuration): Promise<Configuration> {
-  try {
-    const db = await ouvrir()
-    versionConnue = ((await db.get('config', CLE_VERSION)) as number | undefined) ?? 0
-    const enregistree = (await db.get('config', CLE)) as Configuration | ConfigurationV2 | undefined
-    if (enregistree) return reprendre(enregistree)
+export async function chargerConfiguration(graine: Configuration): Promise<Lecture> {
+  let cause: unknown
+  for (const delai of DELAIS_AVANT_NOUVEL_ESSAI_MS) {
+    if (delai > 0) await new Promise((suite) => setTimeout(suite, delai))
+    try {
+      return { etat: 'lue', configuration: await lireOuSemer(graine) }
+    } catch (erreur) {
+      cause = erreur
+      oublierLaConnexion()
+      // un navigateur sans IndexedDB n'en aura pas dans 300 ms
+      if (erreur instanceof ReferenceError) break
+    }
+  }
+  versionConnue = null
+  console.error('dépôt local illisible, rien ne sera écrit', cause)
+  return { etat: 'illisible', cause }
+}
 
-    const ancienne = (await db.get('config', CLE_V1)) as Planche | undefined
-    const reprise: Configuration = ancienne
-      ? { ...graine, contextes: [contexteDUnePage(ancienne), ...graine.contextes.slice(1)] }
-      : graine
-    // la graine du premier lancement compte comme une écriture : sans ça, deux onglets
-    // ouverts sur une tablette neuve repartaient tous les deux de la version zéro
-    await db.put('config', reprise, CLE)
-    versionConnue = 1
-    await db.put('config', versionConnue, CLE_VERSION)
-    return reprise
+async function lireOuSemer(graine: Configuration): Promise<Configuration> {
+  const db = await ouvrir()
+  // lecture et semis dans la même transaction : deux onglets ouverts sur une tablette neuve
+  // ne peuvent pas semer tous les deux
+  const transaction = db.transaction('config', 'readwrite')
+  const demandes: Promise<unknown>[] = []
+  try {
+    const magasin = transaction.objectStore('config')
+    const numero = ((await magasin.get(CLE_VERSION)) as number | undefined) ?? 0
+    const enregistree = (await magasin.get(CLE)) as Configuration | ConfigurationV2 | undefined
+    if (enregistree) {
+      await transaction.done
+      versionConnue = numero
+      return reprendre(enregistree)
+    }
+    const ancienne = (await magasin.get(CLE_V1)) as Planche | undefined
+    const semee = normaliser(
+      // une tablette de cette époque est en français, quelle que soit la langue de l'appareil
+      ancienne
+        ? { ...CONFIGURATION_DEMO, contextes: [contexteDUnePage(ancienne), ...CONFIGURATION_DEMO.contextes.slice(1)] }
+        : graine,
+    )
+    demandes.push(magasin.put(semee, CLE), magasin.put(numero + 1, CLE_VERSION))
+    await Promise.all([...demandes, transaction.done])
+    versionConnue = numero + 1
+    return semee
   } catch (cause) {
-    console.error('dépôt local indisponible, configuration non persistée', cause)
-    return graine
+    await abandonner(transaction, demandes)
+    throw cause
   }
 }
 
@@ -171,40 +266,183 @@ function normaliser(configuration: Configuration): Configuration {
 /**
  * Le numéro d'écriture que cet onglet a lu la dernière fois. Deux onglets ouverts sur la
  * même tablette partaient chacun de leur copie en mémoire : le second écrasait le travail
- * du premier sans que rien ne le dise. Ici, on refuse d'écrire par-dessus plus récent que soi.
+ * du premier sans que rien ne le dise. On refuse d'écrire dès que le numéro en base n'est
+ * plus le nôtre, plus petit compris : une remise à zéro dans une autre fenêtre ne doit pas
+ * laisser passer une page restée sur l'ancien état.
+ * `null` : la base n'a pas été lue dans cette session, toute écriture refuse.
+ * Il ne change qu'une fois la transaction terminée, jamais avant.
  */
-let versionConnue = 0
+let versionConnue: number | null = null
+
+/** La base s'est tue : plus rien ne s'écrit jusqu'au rechargement de la page. */
+let sansReponse = false
+/** De quoi rejeter chaque écriture en attente, pour qu'aucune ne reste derrière une requête morte. */
+const enAttente = new Set<(cause: DepotSansReponse) => void>()
+
+/**
+ * Une requête qui ne se règle jamais bloque la file. Essayer d'écrire à côté d'elle laisserait
+ * un vieux geste, réveillé plus tard, passer par-dessus un nouveau : tout s'arrête, et
+ * « Réessayer » recharge la page, qui repart d'un état propre.
+ */
+export function declarerLeDepotSansReponse(): void {
+  sansReponse = true
+  for (const rejeter of enAttente) rejeter(new DepotSansReponse())
+}
+
+function refuserSiSansReponse(): void {
+  if (sansReponse) throw new DepotSansReponse()
+}
 
 /** Levée quand un autre onglet a écrit entre-temps : le parent doit recharger, pas insister. */
 export class ConfigurationDepassee extends Error {
   constructor() {
     super(
-      "Cette page n'est plus à jour : l'application est ouverte ailleurs et y a été modifiée. " +
-        'Rechargez la page avant de continuer, sinon vous effaceriez ces changements.',
+      t("Cette page n'est plus à jour : l'application est ouverte ailleurs et y a été modifiée. " +
+        'Rechargez la page avant de continuer, sinon vous effaceriez ces changements.'),
     )
     this.name = 'ConfigurationDepassee'
   }
 }
 
-export async function enregistrerConfiguration(configuration: Configuration): Promise<void> {
-  const db = await ouvrir()
-  // lecture et écriture dans la même transaction : entre les deux, un autre onglet ne peut
-  // pas se glisser, c'est la garantie que donne IndexedDB
-  const transaction = db.transaction('config', 'readwrite')
-  const magasin = transaction.objectStore('config')
-  const enBase = ((await magasin.get(CLE_VERSION)) as number | undefined) ?? 0
-  if (enBase > versionConnue) {
-    transaction.abort()
-    throw new ConfigurationDepassee()
+/** Un fichier de planches apporte une photo ou une voix sous un nom déjà pris sur la tablette. */
+export class MediaDejaPresent extends Error {
+  constructor() {
+    // une planche supprimée garde ses photos, pour « Annuler », jusqu'à la fermeture de l'espace parents
+    super(
+      t("Ce fichier remplacerait une photo ou une voix de la tablette. Rien n'a été ajouté. " +
+        "Si vous venez de supprimer ces planches, fermez l'espace parents, puis recommencez."),
+    )
+    this.name = 'MediaDejaPresent'
   }
-  versionConnue = enBase + 1
-  await magasin.put(normaliser(configuration), CLE)
-  await magasin.put(versionConnue, CLE_VERSION)
-  await transaction.done
+}
+
+/** La base n'a jamais été lue dans cette session : écrire effacerait ce qu'on n'a pas pu voir. */
+export class DepotNonLu extends Error {
+  constructor() {
+    super(
+      t("La tablette n'arrive pas à ouvrir vos mots : ce changement n'est pas enregistré. " +
+        'Touchez « Réessayer » en haut de la page.'),
+    )
+    this.name = 'DepotNonLu'
+  }
+}
+
+/** La base n'a pas répondu dans le délai : on la déclare illisible plutôt que d'attendre sans fin. */
+export class DepotSansReponse extends Error {
+  constructor() {
+    super(
+      t("La tablette ne répond plus : ce changement n'est peut-être pas enregistré. " +
+        'Touchez « Réessayer » en haut de la page.'),
+    )
+    this.name = 'DepotSansReponse'
+  }
+}
+
+/** Au bout de ce délai, une requête sans réponse est tenue pour perdue. */
+export const DELAI_SANS_REPONSE_MS = 15_000
+
+/** Rend la promesse, ou rejette `DepotSansReponse` après le délai. Une réponse tardive est ignorée. */
+export function avantLeDelai<T>(promesse: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const minuteur = setTimeout(() => reject(new DepotSansReponse()), DELAI_SANS_REPONSE_MS)
+    promesse.then(
+      (valeur) => {
+        clearTimeout(minuteur)
+        resolve(valeur)
+      },
+      (cause) => {
+        clearTimeout(minuteur)
+        reject(cause)
+      },
+    )
+  })
+}
+
+/** Les photos ou les voix à poser (`ecrire`, par identifiant de case) ou à retirer (`effacer`). */
+export interface Medias {
+  ecrire?: ReadonlyMap<string, Blob>
+  effacer?: readonly string[]
+}
+
+export interface Ecriture {
+  configuration: Configuration
+  images?: Medias
+  sons?: Medias
+  /** Restauration seulement : toute photo et toute voix que cette écriture n'apporte pas est
+   *  effacée, dans la même transaction. */
+  remplacerLesMedias?: boolean
+  /** Ajout de planches : le fichier vient d'ailleurs, il ne touche à aucune photo ni voix déjà posée. */
+  sansEcraser?: boolean
+}
+
+/** Annule la transaction et attend que chaque requête déjà posée ait fini de rejeter : sans
+ *  cela, une demande restée en l'air validerait une écriture à moitié faite. */
+async function abandonner(transaction: { abort(): void; done: Promise<void> }, demandes: Promise<unknown>[]) {
+  try {
+    transaction.abort()
+  } catch {
+    // déjà terminée : rien à annuler
+  }
+  await Promise.allSettled([...demandes, transaction.done])
 }
 
 /**
- * Place occupée et quota, pour que la mère puisse les lire au téléphone à le pÃ¨re : sans
+ * Une seule transaction pour les mots, les photos et les voix : tout passe ou rien ne
+ * change. Aucun `await` autre qu'une requête IndexedDB ne doit s'y glisser, il fermerait la
+ * transaction : les Blob se fabriquent avant l'appel.
+ */
+export function enregistrer(ecriture: Ecriture): Promise<void> {
+  // normaliser retire le proxy réactif de Vue : IndexedDB refuse de le cloner, et l'échec
+  // partait en rejet silencieux (voir normaliser)
+  const configuration = normaliser(ecriture.configuration)
+  return enFile(() => {
+    // avant d'ouvrir la base : une ouverture en échec ne doit pas masquer pourquoi on refuse.
+    // Seul le remplacement complet passe sur une base non lue : c'est la sortie d'une famille
+    // dont les données sont abîmées, il lit le numéro dans sa transaction et n'en refuse pas.
+    if (versionConnue === null && !ecriture.remplacerLesMedias) throw new DepotNonLu()
+    return avecBase(async (db) => {
+      const transaction = db.transaction(['config', 'images', 'sons'], 'readwrite')
+      const demandes: Promise<unknown>[] = []
+      let suivante: number
+      try {
+        const config = transaction.objectStore('config')
+        const enBase = (await config.get(CLE_VERSION)) as number | undefined
+        // réveillée après le délai, cette écriture est déjà annoncée comme perdue
+        refuserSiSansReponse()
+        // numéro absent : base évincée en cours de session, la mémoire est la seule copie
+        if (versionConnue !== null && enBase !== undefined && enBase !== versionConnue) {
+          throw new ConfigurationDepassee()
+        }
+        suivante = (enBase ?? 0) + 1
+        demandes.push(config.put(configuration, CLE), config.put(suivante, CLE_VERSION))
+        for (const nom of ['images', 'sons'] as const) {
+          const magasin = transaction.objectStore(nom)
+          const medias = ecriture[nom]
+          // clear puis put dans la même transaction : tout sauf ce que l'écriture apporte
+          if (ecriture.remplacerLesMedias) demandes.push(magasin.clear())
+          if (ecriture.sansEcraser) {
+            const presents = new Set((await magasin.getAllKeys()).map(String))
+            if ([...(medias?.ecrire?.keys() ?? [])].some((id) => presents.has(id))) throw new MediaDejaPresent()
+          }
+          for (const id of medias?.effacer ?? []) demandes.push(magasin.delete(id))
+          for (const [id, blob] of medias?.ecrire ?? []) demandes.push(magasin.put(blob, id))
+        }
+        // une place pleine peut ne sortir que sur `done` : tout est attendu, rien ne reste non géré
+        await Promise.all([...demandes, transaction.done])
+      } catch (cause) {
+        await abandonner(transaction, demandes)
+        throw cause
+      }
+      versionConnue = suivante
+    })
+  })
+}
+
+/** Écriture des mots seuls : la forme que prennent presque tous les gestes des parents. */
+export const enregistrerConfiguration = (configuration: Configuration) => enregistrer({ configuration })
+
+/**
+ * Place occupée et quota, pour que la mère puisse les lire au téléphone à le père : sans
  * cloud, c'est le seul moyen de voir l'état de la tablette à distance. Absent sur certains
  * navigateurs, d'où le `null` plutôt qu'une erreur.
  */
@@ -245,99 +483,85 @@ export async function demanderStockagePersistant(): Promise<boolean> {
   }
 }
 
-/**
- * Écrit une photo ou un son de la famille (P4, P8). L'erreur remonte, contrairement à la
- * lecture : un parent qui vient d'enregistrer la voix de son enfant doit apprendre que la
- * tablette n'a pas pu la garder, sinon il la croit là et elle a disparu au rechargement.
- */
-async function enregistrerBlob(magasin: 'images' | 'sons', idCase: string, blob: Blob): Promise<void> {
-  const db = await ouvrir()
-  await db.put(magasin, blob, idCase)
-}
-
 async function lireBlob(magasin: 'images' | 'sons', idCase: string): Promise<Blob | undefined> {
   try {
-    const db = await ouvrir()
-    return await db.get(magasin, idCase)
+    return await avecBase((db) => db.get(magasin, idCase))
   } catch (cause) {
     console.error(`${magasin} indisponible : ${idCase}`, cause)
     return undefined
   }
 }
 
-async function effacerBlob(magasin: 'images' | 'sons', idCase: string): Promise<void> {
-  try {
-    const db = await ouvrir()
-    await db.delete(magasin, idCase)
-  } catch (cause) {
-    console.error(`${magasin} non effacé : ${idCase}`, cause)
-  }
-}
-
-export function enregistrerImage(idCase: string, image: Blob): Promise<void> {
-  return enregistrerBlob('images', idCase, image)
-}
-
 export function lireImage(idCase: string): Promise<Blob | undefined> {
   return lireBlob('images', idCase)
-}
-
-export function effacerImage(idCase: string): Promise<void> {
-  return effacerBlob('images', idCase)
-}
-
-export function enregistrerSon(idCase: string, son: Blob): Promise<void> {
-  return enregistrerBlob('sons', idCase, son)
 }
 
 export function lireSon(idCase: string): Promise<Blob | undefined> {
   return lireBlob('sons', idCase)
 }
 
-export function effacerSon(idCase: string): Promise<void> {
-  return effacerBlob('sons', idCase)
-}
-
 /**
- * Efface les photos et les sons que plus aucune case ne référence. Une restauration
- * remplace toute la configuration mais laissait les blobs de l'ancienne derrière elle,
- * pour toujours, sur un appareil où l'application avertit elle-même du manque de place.
+ * Efface les photos et les sons que la configuration ENREGISTRÉE ne référence plus. Elle la
+ * relit dans sa propre transaction : personne ne lui passe de liste, et une configuration
+ * absente ne supprime rien (une liste vide effaçait jusqu'aux photos de la famille).
  * Rend le nombre de blobs effacés, pour pouvoir le dire et le tester.
  */
-export async function purgerRessourcesOrphelines(
-  imagesGardees: string[],
-  sonsGardes: string[],
-): Promise<number> {
-  try {
-    const db = await ouvrir()
-    let effaces = 0
-    for (const [magasin, gardes] of [
-      ['images', new Set(imagesGardees)],
-      ['sons', new Set(sonsGardes)],
-    ] as const) {
-      for (const cle of await db.getAllKeys(magasin)) {
-        if (gardes.has(String(cle))) continue
-        await db.delete(magasin, cle)
-        effaces += 1
+export function purgerLesOrphelins(): Promise<number> {
+  return enFile(() => {
+    if (versionConnue === null) return Promise.resolve(0)
+    return avecBase(async (db) => {
+      const transaction = db.transaction(['config', 'images', 'sons'], 'readwrite')
+      try {
+        const config = transaction.objectStore('config')
+        const enregistree = (await config.get(CLE)) as Configuration | ConfigurationV2 | undefined
+        if (!enregistree) {
+          await transaction.done
+          return 0
+        }
+        const gardes = identifiantsPersonnalises(reprendre(enregistree))
+        let effaces = 0
+        for (const nom of ['images', 'sons'] as const) {
+          const garder = new Set(gardes[nom])
+          const magasin = transaction.objectStore(nom)
+          for (const cle of await magasin.getAllKeys()) {
+            if (garder.has(String(cle))) continue
+            await magasin.delete(cle)
+            effaces += 1
+          }
+        }
+        if (effaces === 0) {
+          await transaction.done
+          return 0
+        }
+        // une autre page peut garder une annulation qui pointe un blob qu'on vient d'effacer :
+        // le numéro monte, elle devra se recharger avant d'écrire
+        const numero = (((await config.get(CLE_VERSION)) as number | undefined) ?? 0) + 1
+        await config.put(numero, CLE_VERSION)
+        await transaction.done
+        if (versionConnue === numero - 1) versionConnue = numero
+        return effaces
+      } catch (cause) {
+        await abandonner(transaction, [])
+        throw cause
       }
-    }
-    return effaces
-  } catch (cause) {
+    })
+  }).catch((cause) => {
     console.error('purge des ressources orphelines impossible', cause)
     return 0
-  }
+  })
 }
 
 /**
  * Ajoute un mot au journal de la journée. L'erreur est avalée : perdre une ligne de journal
- * ne vaut pas d'interrompre l'enfant qui parle, et rien d'autre n'en dépend.
+ * ne vaut pas d'interrompre l'enfant qui parle, et rien d'autre n'en dépend. Une base que
+ * la tablette n'a pas pu lire ne reçoit rien, pas même une ligne de journal.
  */
 export async function ajouterAuJournal(mot: string, horodatage = Date.now()): Promise<void> {
+  if (versionConnue === null) return
   try {
-    const db = await ouvrir()
     // l'horodatage sert de clé : deux appuis dans la même milliseconde sont un double
     // enregistrement du même geste, pas deux mots
-    await db.put('journal', { horodatage, mot }, horodatage)
+    await avecBase((db) => db.put('journal', { horodatage, mot }, horodatage))
   } catch (cause) {
     console.error('journal non écrit', cause)
   }
@@ -346,8 +570,7 @@ export async function ajouterAuJournal(mot: string, horodatage = Date.now()): Pr
 /** Le journal du jour, dans l'ordre des heures. Vide plutôt qu'en erreur si rien ne répond. */
 export async function lireLeJournalDuJour(maintenant = Date.now()): Promise<EntreeJournal[]> {
   try {
-    const db = await ouvrir()
-    return entreesDuJour(await db.getAll('journal'), maintenant)
+    return entreesDuJour(await avecBase((db) => db.getAll('journal')), maintenant)
   } catch (cause) {
     console.error('journal illisible', cause)
     return []
@@ -360,11 +583,13 @@ export async function lireLeJournalDuJour(maintenant = Date.now()): Promise<Entr
  * pouvoir se réveiller à minuit sur une tablette éteinte.
  */
 export async function purgerLeJournal(maintenant = Date.now()): Promise<number> {
+  if (versionConnue === null) return 0
   try {
-    const db = await ouvrir()
-    const perimees = entreesPerimees(await db.getAll('journal'), maintenant)
-    for (const entree of perimees) await db.delete('journal', entree.horodatage)
-    return perimees.length
+    return await avecBase(async (db) => {
+      const perimees = entreesPerimees(await db.getAll('journal'), maintenant)
+      for (const entree of perimees) await db.delete('journal', entree.horodatage)
+      return perimees.length
+    })
   } catch (cause) {
     console.error('journal non purgé', cause)
     return 0
@@ -372,11 +597,54 @@ export async function purgerLeJournal(maintenant = Date.now()): Promise<number> 
 }
 
 /**
- * Vide tous les magasins (P10). Le parent le demande deux fois avant d'en arriver là :
- * c'est la seule porte de sortie quand une tablette part à quelqu'un d'autre, ou quand une
- * configuration devient trop embrouillée pour être démêlée mot par mot.
+ * Remet la tablette à neuf (P10) : les quatre magasins vidés et la graine posée dans la même
+ * transaction. Le parent le demande deux fois avant d'en arriver là : c'est la seule porte de
+ * sortie quand une tablette part à quelqu'un d'autre, ou quand une configuration devient
+ * trop embrouillée pour être démêlée mot par mot. Le numéro monte au lieu de retomber à 1 :
+ * une autre fenêtre ouverte avant doit se faire refuser, pas écraser la restauration qui suit.
  */
-export async function effacerToutLeDepot(): Promise<void> {
-  const db = await ouvrir()
-  await Promise.all([db.clear('config'), db.clear('images'), db.clear('sons'), db.clear('journal')])
+export function reinitialiserLeDepot(graine: Configuration): Promise<void> {
+  const semee = normaliser(graine)
+  return enFile(() =>
+    avecBase(async (db) => {
+      try {
+        await viderEtSemer(db, semee)
+      } catch (cause) {
+        if ((cause as { name?: string } | null)?.name !== 'QuotaExceededError') throw cause
+        // place pleine : vider libère de la place que la graine pourra prendre ensuite
+        await viderEtSemer(db, null)
+        // le navigateur tarde parfois à rendre la place. Tout est bien effacé : le geste a
+        // réussi, la graine sera posée par le geste suivant ou au prochain démarrage.
+        await viderEtSemer(db, semee).catch((echec) => console.error('démo pas encore posée', echec))
+      }
+    }),
+  )
+}
+
+/** Les quatre magasins vidés, puis la graine posée (absente : on ne pose que le numéro). */
+async function viderEtSemer(db: Base, graine: Configuration | null): Promise<void> {
+  const transaction = db.transaction(['config', 'images', 'sons', 'journal'], 'readwrite')
+  const demandes: Promise<unknown>[] = []
+  let suivante: number
+  try {
+    const config = transaction.objectStore('config')
+    suivante = (((await config.get(CLE_VERSION)) as number | undefined) ?? 0) + 1
+    refuserSiSansReponse()
+    for (const nom of ['config', 'images', 'sons', 'journal'] as const) {
+      demandes.push(transaction.objectStore(nom).clear())
+    }
+    if (graine) demandes.push(config.put(graine, CLE))
+    demandes.push(config.put(suivante, CLE_VERSION))
+    await Promise.all([...demandes, transaction.done])
+  } catch (cause) {
+    await abandonner(transaction, demandes)
+    throw cause
+  }
+  versionConnue = suivante
+}
+
+/** Un autre onglet, au code plus récent, veut une version plus haute de la base : l'application
+ *  doit se recharger dès que la tablette est au repos. */
+export function ecouterBaseDepassee(rappel: () => void): void {
+  surBaseDepassee = rappel
 }

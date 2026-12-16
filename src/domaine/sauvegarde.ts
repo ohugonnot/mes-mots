@@ -13,7 +13,7 @@ import {
   type Inventaire,
 } from './archive'
 import { marquerSauvegardee, urlLivree, type Configuration } from './planche'
-import { enregistrerImage, enregistrerSon, lireImage, lireSon } from './depot'
+import { lireImage, lireSon } from './depot'
 
 /** Tire AAAA-MM-JJ de la date ISO de l'inventaire : le nom de fichier ne peut jamais
  *  contredire la date affichée dans le compte rendu, ils viennent de la même valeur. */
@@ -73,21 +73,25 @@ export async function collecterRessources(
 }
 
 /**
- * Réécrit dans leurs magasins les photos et sons de la famille rendus par `lireArchive` :
- * sans ça, restaurer une sauvegarde sur une tablette neuve laisserait les mots muets et
- * sans visage, exactement ce que la sauvegarde existe pour éviter.
+ * Fabrique les photos et les sons de la famille rendus par `lireArchive`, prêts à entrer dans
+ * le dépôt avec les mots : sans eux, restaurer une sauvegarde sur une tablette neuve laisserait
+ * les mots muets et sans visage, exactement ce que la sauvegarde existe pour éviter. Les Blob
+ * se font ici, avant que la transaction s'ouvre : elle ne supporte aucune autre attente.
  */
-export async function restaurerRessourcesPersonnalisees(ressources: Map<string, Uint8Array>): Promise<void> {
-  await Promise.all(
-    [...ressources].map(([chemin, octets]) => {
-      const idPerso = identifiantPersonnaliseDuChemin(chemin)
-      if (!idPerso) return undefined
-      // même élargissement que declencherTelechargement : l'octet produit par lireArchive
-      // tient toujours sur un ArrayBuffer classique
-      const blob = new Blob([octets as Uint8Array<ArrayBuffer>], { type: typeDesOctets(octets) })
-      return chemin.startsWith('images/') ? enregistrerImage(idPerso, blob) : enregistrerSon(idPerso, blob)
-    }),
-  )
+export function mediasPersonnalises(ressources: Map<string, Uint8Array>): {
+  images: Map<string, Blob>
+  sons: Map<string, Blob>
+} {
+  const medias = { images: new Map<string, Blob>(), sons: new Map<string, Blob>() }
+  for (const [chemin, octets] of ressources) {
+    const idPerso = identifiantPersonnaliseDuChemin(chemin)
+    if (!idPerso) continue
+    // même élargissement que declencherTelechargement : l'octet produit par lireArchive
+    // tient toujours sur un ArrayBuffer classique
+    const blob = new Blob([octets as Uint8Array<ArrayBuffer>], { type: typeDesOctets(octets) })
+    medias[chemin.startsWith('images/') ? 'images' : 'sons'].set(idPerso, blob)
+  }
+  return medias
 }
 
 /** Fait cliquer un lien invisible sur une URL d'objet, puis la libère aussitôt après. */
@@ -110,7 +114,6 @@ export function declencherTelechargement(octets: Uint8Array, nom: string): void 
  * enchaînement fetch → archive → téléchargement → drapeau à maintenir.
  */
 export async function effectuerSauvegarde(configuration: Configuration): Promise<{
-  configurationSauvegardee: Configuration
   inventaire: Inventaire
   ressourcesManquantes: string[]
   /** Le nom sous lequel le fichier vient de partir. Sans lui, le parent ne sait pas quoi
@@ -118,9 +121,8 @@ export async function effectuerSauvegarde(configuration: Configuration): Promise
   nomFichier: string
 }> {
   const { ressources, manquantes } = await collecterRessources(ressourcesReferencees(configuration))
-  const configurationSauvegardee = marquerSauvegardee(configuration)
-  const { octets, inventaire } = construireArchive(configurationSauvegardee, ressources)
+  const { octets, inventaire } = construireArchive(marquerSauvegardee(configuration), ressources)
   const nomFichier = nomFichierSauvegarde(inventaire.date)
   declencherTelechargement(octets, nomFichier)
-  return { configurationSauvegardee, inventaire, ressourcesManquantes: manquantes, nomFichier }
+  return { inventaire, ressourcesManquantes: manquantes, nomFichier }
 }

@@ -1,3 +1,5 @@
+import { t, type Langue } from '../textes'
+
 /**
  * Structures conformes au format Open Board Format (openboardformat.org).
  * Le choix du standard est expliqué dans projet/BIBLE.md section 4 : il permet
@@ -80,6 +82,8 @@ export interface Reglages {
    *  Éteint à la livraison depuis le 15 septembre : les corps dessinés faisaient peur à
    *  l'enfant. Voir projet/PLAN-JAI-MAL-DEUX-MODES.md. */
   corpsAToucher: boolean
+  /** La langue de l'application. Absente : français, comme avant que le choix existe. */
+  langue?: Langue
 }
 
 export const REGLAGES_PAR_DEFAUT: Reglages = {
@@ -861,24 +865,24 @@ export function consequenceEcrite(
   { gardes, deplaces, pagesCreees }: ConsequencesDeForme,
   avecReapprentissage = false,
 ): string {
-  if (deplaces === 0) return 'Aucun mot ne changera de place.'
+  if (deplaces === 0) return t('Aucun mot ne changera de place.')
   const garderont =
     gardes === 0
-      ? 'Aucun mot ne gardera sa place.'
+      ? t('Aucun mot ne gardera sa place.')
       : gardes === 1
-        ? '1 mot gardera sa place.'
-        : `${gardes} mots garderont leur place.`
+        ? t('1 mot gardera sa place.')
+        : t('{0} mots garderont leur place.', gardes)
   // le compte de pages vient du même calcul que le déplacement lui-même : annoncer « une page »
   // pendant que la mère en reçoit trois lui ferait chercher ses mots là où ils ne sont pas
-  const pages = pagesCreees === 1 ? 'une page nouvelle' : `${pagesCreees} pages nouvelles`
+  const pages = pagesCreees === 1 ? t('une page nouvelle') : t('{0} pages nouvelles', pagesCreees)
   const partiront =
     deplaces === 1
-      ? `1 mot passera sur ${pages}, à la fin de son contexte`
-      : `${deplaces} mots passeront sur ${pages}, à la fin de leur contexte`
+      ? t('1 mot passera sur {0}, à la fin de son contexte', pages)
+      : t('{0} mots passeront sur {1}, à la fin de leur contexte', deplaces, pages)
   const reapprentissage = avecReapprentissage
     ? deplaces === 1
-      ? ", et l'enfant devra en réapprendre l'emplacement"
-      : ", et l'enfant devra en réapprendre les emplacements"
+      ? t(", et l'enfant devra en réapprendre l'emplacement")
+      : t(", et l'enfant devra en réapprendre les emplacements")
     : ''
   return `${garderont} ${partiront}${reapprentissage}.`
 }

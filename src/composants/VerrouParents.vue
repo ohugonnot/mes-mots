@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../textes'
 import { ref } from 'vue'
 
 const emit = defineEmits<{ ouvrir: [] }>()
@@ -71,7 +72,7 @@ function commencerAppui(evenement: PointerEvent) {
   if (pointeurEnCours !== null) return
   if (verrouilleJusquA > Date.now()) {
     const reste = Math.ceil((verrouilleJusquA - Date.now()) / 1000)
-    dire(`Encore ${reste} seconde${reste > 1 ? 's' : ''} avant de réessayer.`, 2500)
+    dire(reste > 1 ? t('Encore {0} secondes avant de réessayer.', reste) : t('Encore 1 seconde avant de réessayer.'), 2500)
     return
   }
   pointeurEnCours = evenement.pointerId
@@ -103,7 +104,7 @@ function repondre(valeur: number) {
     return
   }
   verrouilleJusquA = Date.now() + ATTENTE_APRES_ERREUR_MS
-  dire('Ce n\'est pas le bon compte. Réessayez dans 20 secondes.', 6000)
+  dire(t("Ce n'est pas le bon compte. Réessayez dans 20 secondes."), 6000)
 }
 </script>
 
@@ -130,7 +131,7 @@ function repondre(valeur: number) {
   <p v-if="message" class="message-verrou" data-message-verrou role="status">{{ message }}</p>
 
   <div v-if="questionOuverte" class="question" data-question-parents>
-    <p class="enonce" data-enonce>Combien font {{ question.gauche }} + {{ question.droite }} ?</p>
+    <p class="enonce" data-enonce>{{ t('Combien font {0} + {1} ?', question.gauche, question.droite) }}</p>
     <div class="choix">
       <button
         v-for="valeur in question.choix"
@@ -144,7 +145,7 @@ function repondre(valeur: number) {
       </button>
     </div>
     <button type="button" class="abandonner" data-abandonner-question @click="questionOuverte = false">
-      Annuler
+      {{ t('Annuler') }}
     </button>
   </div>
 </template>

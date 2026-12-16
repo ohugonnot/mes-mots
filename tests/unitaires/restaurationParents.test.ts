@@ -32,6 +32,19 @@ describe('RestaurationParents', () => {
     expect(ecran.emitted('restaurer')).toBeUndefined()
   })
 
+  it('ajoute une phrase à la confirmation quand la base n a pas pu être lue, et seulement alors', async () => {
+    const { octets } = construireArchive(CONFIGURATION_DEMO, new Map())
+    const illisible = mount(RestaurationParents, { props: { configuration: CONFIGURATION_DEMO, depotIllisible: true } })
+    await choisirFichier(illisible, fichierDepuis(octets))
+    expect(illisible.get('[data-remplacement-base-illisible]').text()).toBe(
+      "Essayez d'abord « Réessayer ». Les mots que la tablette n'arrive pas à ouvrir seront remplacés.",
+    )
+
+    const normal = mount(RestaurationParents, { props: { configuration: CONFIGURATION_DEMO } })
+    await choisirFichier(normal, fichierDepuis(octets))
+    expect(normal.find('[data-remplacement-base-illisible]').exists()).toBe(false)
+  })
+
   it('Annuler referme l aperçu sans émettre restaurer', async () => {
     const { octets } = construireArchive(CONFIGURATION_DEMO, new Map())
     const ecran = mount(RestaurationParents, { props: { configuration: CONFIGURATION_DEMO } })

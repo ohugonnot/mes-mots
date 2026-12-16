@@ -35,7 +35,7 @@ test.describe('E11 : la planche de la douleur', () => {
   })
 
   test('viser l entrejambe dit le zizi, et le bas du dos dit les fesses', async ({ page }) => {
-    // le pÃ¨re a visé le zizi et touché le ventre, deux fois : le tronc descendait jusque sur
+    // le père a visé le zizi et touché le ventre, deux fois : le tronc descendait jusque sur
     // l'entrejambe. On touche ici le pixel du dessin, à 54 % de la hauteur du corps, et non
     // le milieu de la région, qui donnerait raison à n'importe quel placement.
     for (const [cote, phrase] of [
@@ -297,4 +297,26 @@ test.describe('E11 : « J ai mal » en cases plutôt qu en corps', () => {
     await expect(page.locator('[data-silhouette]')).toHaveCount(0)
     await expect(page.locator('[data-grille="contexte"] [data-case]')).toHaveCount(10)
   })
+})
+
+test('un mot du corps ne part pas sur une autre page, et aucun mot n y entre', async ({ page }) => {
+  await page.goto('/')
+  await ouvrirEspaceParents(page)
+  const planche = page.locator('[data-selecteur-planche]')
+  await planche.selectOption('douleur')
+  const mots = page.locator('[data-case-parent]')
+  const avant = await mots.evaluateAll((cases) => cases.map((c) => c.getAttribute('data-case-parent')))
+
+  await page.locator('[data-deplacer-case]').first().click()
+  await planche.selectOption('maison')
+  await expect(page.locator('[data-deplacement-impossible]')).toBeVisible()
+  await page.locator('[data-case-parent="boire"]').click()
+  await page.locator('[data-annuler-deplacement]').click()
+
+  await page.locator('[data-deplacer-case="boire"]').click()
+  await planche.selectOption('douleur')
+  await expect(page.locator('[data-deplacement-impossible]')).toBeVisible()
+  await mots.first().click()
+  await page.locator('[data-annuler-deplacement]').click()
+  expect(await mots.evaluateAll((cases) => cases.map((c) => c.getAttribute('data-case-parent')))).toEqual(avant)
 })

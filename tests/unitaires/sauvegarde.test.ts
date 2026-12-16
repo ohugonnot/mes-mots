@@ -1,14 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 
 const depotFactice = vi.hoisted(() => ({
-  enregistrerImage: vi.fn(),
-  enregistrerSon: vi.fn(),
   lireImage: vi.fn(),
   lireSon: vi.fn(),
 }))
 vi.mock('../../src/domaine/depot', () => depotFactice)
 
-const { collecterRessources, nomFichierSauvegarde, restaurerRessourcesPersonnalisees } = await import(
+const { collecterRessources, nomFichierSauvegarde, mediasPersonnalises } = await import(
   '../../src/domaine/sauvegarde'
 )
 
@@ -125,34 +123,29 @@ describe('collecterRessources, photos et sons de la famille (P4, P8)', () => {
   })
 })
 
-describe('restaurerRessourcesPersonnalisees (P4, P8)', () => {
-  afterEach(() => {
-    vi.resetAllMocks()
-  })
-
-  it('réécrit une image personnalisée dans son magasin', async () => {
+describe('mediasPersonnalises (P4, P8)', () => {
+  it('fabrique une image personnalisée pour son magasin', async () => {
     const octets = new Uint8Array([1, 2, 3])
 
-    await restaurerRessourcesPersonnalisees(new Map([['images/perso/maman', octets]]))
+    const medias = mediasPersonnalises(new Map([['images/perso/maman', octets]]))
 
-    expect(depotFactice.enregistrerImage).toHaveBeenCalledWith('maman', expect.any(Blob))
-    const blob = depotFactice.enregistrerImage.mock.calls[0]![1] as Blob
-    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(octets)
+    expect([...medias.images.keys()]).toEqual(['maman'])
+    expect(new Uint8Array(await medias.images.get('maman')!.arrayBuffer())).toEqual(octets)
+    expect(medias.sons.size).toBe(0)
   })
 
-  it('réécrit un son personnalisé dans son magasin', async () => {
-    const octets = new Uint8Array([4, 5, 6])
+  it('fabrique un son personnalisé pour son magasin', () => {
+    const medias = mediasPersonnalises(new Map([['sons/perso/boire.mp3', new Uint8Array([4, 5, 6])]]))
 
-    await restaurerRessourcesPersonnalisees(new Map([['sons/perso/boire.mp3', octets]]))
-
-    expect(depotFactice.enregistrerSon).toHaveBeenCalledWith('boire', expect.any(Blob))
+    expect([...medias.sons.keys()]).toEqual(['boire'])
+    expect(medias.images.size).toBe(0)
   })
 
-  it('ignore les ressources livrées avec l application, jamais dans les magasins', async () => {
-    await restaurerRessourcesPersonnalisees(new Map([['images/pictos/maman.svg', new Uint8Array([1])]]))
+  it('ignore les ressources livrées avec l application, jamais dans les magasins', () => {
+    const medias = mediasPersonnalises(new Map([['images/pictos/maman.svg', new Uint8Array([1])]]))
 
-    expect(depotFactice.enregistrerImage).not.toHaveBeenCalled()
-    expect(depotFactice.enregistrerSon).not.toHaveBeenCalled()
+    expect(medias.images.size).toBe(0)
+    expect(medias.sons.size).toBe(0)
   })
 })
 
@@ -196,30 +189,29 @@ describe('le nom du fichier dit ce qu il contient (D16, D18)', () => {
     expect([...ressources.keys()].sort()).toEqual(['images/perso/moi.jpg', 'sons/perso/moi.webm'])
   })
 
-  it('rend au blob restauré son type réel, lu dans ses octets', async () => {
-    await restaurerRessourcesPersonnalisees(
+  it('rend au blob restauré son type réel, lu dans ses octets', () => {
+    const medias = mediasPersonnalises(
       new Map([
         ['sons/perso/moi.webm', WEBM],
         ['images/perso/moi.jpg', JPEG],
       ]),
     )
 
-    expect(depotFactice.enregistrerSon.mock.calls[0]![1].type).toBe('audio/webm')
-    expect(depotFactice.enregistrerImage.mock.calls[0]![1].type).toBe('image/jpeg')
+    expect(medias.sons.get('moi')!.type).toBe('audio/webm')
+    expect(medias.images.get('moi')!.type).toBe('image/jpeg')
   })
 
-  it('restaure encore une archive faite avant, dont les noms mentaient', async () => {
+  it('restaure encore une archive faite avant, dont les noms mentaient', () => {
     // `sons/perso/moi.mp3` contenant du WebM, `images/perso/moi` sans extension du tout :
     // ces fichiers existent déjà chez la famille, ils doivent continuer à se restaurer.
-    await restaurerRessourcesPersonnalisees(
+    const medias = mediasPersonnalises(
       new Map([
         ['sons/perso/moi.mp3', WEBM],
         ['images/perso/moi', JPEG],
       ]),
     )
 
-    expect(depotFactice.enregistrerSon).toHaveBeenCalledWith('moi', expect.any(Blob))
-    expect(depotFactice.enregistrerSon.mock.calls[0]![1].type).toBe('audio/webm')
-    expect(depotFactice.enregistrerImage).toHaveBeenCalledWith('moi', expect.any(Blob))
+    expect(medias.sons.get('moi')!.type).toBe('audio/webm')
+    expect(medias.images.get('moi')).toBeInstanceOf(Blob)
   })
 })

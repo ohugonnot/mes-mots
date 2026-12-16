@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { langue, langueDesMots, t, type Langue } from './textes'
 import { computed, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
 import GrilleCommunication from './composants/GrilleCommunication.vue'
 import SilhouetteCommunication from './composants/SilhouetteCommunication.vue'
@@ -9,7 +10,16 @@ import RappelSauvegarde from './composants/RappelSauvegarde.vue'
 import BoutonContexte from './composants/BoutonContexte.vue'
 import PlanchesAImprimer from './composants/PlanchesAImprimer.vue'
 import ControlePagination from './composants/ControlePagination.vue'
-import { CONFIGURATION_DEMO } from './domaine/plancheDemo'
+import {
+  changerDeLangue,
+  graineDe,
+  graineDeSecours,
+  langueAuDemarrage,
+  langueDePlanche,
+  langueDesMotsDe,
+  langueReglee,
+  retenirLesLangues,
+} from './domaine/langues'
 import { livrerLesNouveautes } from './domaine/livraison'
 import type { EntreeJournal } from './domaine/journal'
 import {
@@ -22,10 +32,10 @@ import {
   caseParIdentifiant,
   contextePorteBouton,
   identifiantPersonnalise,
-  identifiantsPersonnalises,
   urlLivree,
   changerFormeDeGrille,
   marquerModifiee,
+  marquerSauvegardee,
   modifierCase,
   pagesAtteignables,
   restaurerCase,
@@ -54,20 +64,24 @@ import {
   chargerConfiguration,
   demanderStockagePersistant,
   estInstallee,
-  effacerImage,
-  effacerSon,
-  enregistrerConfiguration,
-  purgerRessourcesOrphelines,
-  effacerToutLeDepot,
-  enregistrerImage,
-  enregistrerSon,
+  enregistrer,
+  avantLeDelai,
+  declarerLeDepotSansReponse,
+  DepotSansReponse,
+  purgerLesOrphelins,
+  reinitialiserLeDepot,
+  ecouterBaseDepassee,
   lireSon,
   ajouterAuJournal,
   lireLeJournalDuJour,
   purgerLeJournal,
   ConfigurationDepassee,
+  DepotNonLu,
+  MediaDejaPresent,
+  type Lecture,
+  type Medias,
 } from './domaine/depot'
-import { restaurerRessourcesPersonnalisees } from './domaine/sauvegarde'
+import { mediasPersonnalises } from './domaine/sauvegarde'
 import { identifiantPersonnaliseDuChemin, replierSurLesMediasLivres } from './domaine/archive'
 import { LecteurAudio } from './domaine/lecteurAudio'
 import { evaluerAppui } from './domaine/protectionAppui'
@@ -81,6 +95,26 @@ import { fermeteDe, volumeDe } from './domaine/reglages'
 
 /** Vide jusqu'au chargement du dépôt : la configuration vient de la tablette. */
 const configuration = ref<Configuration | null>(null)
+
+langue.value = langueAuDemarrage()
+watch(
+  langue,
+  (choisie) => {
+    document.documentElement.lang = choisie
+  },
+  { immediate: true },
+)
+watch(
+  configuration,
+  (courante) => {
+    if (!courante) return
+    langue.value = langueReglee(courante)
+    langueDesMots.value = langueDesMotsDe(courante)
+    // une base non lue ne dit rien de la langue de la famille
+    if (!depotIllisible.value) retenirLesLangues(langue.value, langueDesMots.value)
+  },
+  { flush: 'sync' },
+)
 const idContexteChoisi = ref<string | null>(null)
 const idPageChoisie = ref<string | null>(null)
 /** Dernière phrase prononcée, affichée dans la bande du haut (T3). */
@@ -100,20 +134,60 @@ const corpsAToucher = computed(() => configuration.value?.reglages.corpsAToucher
 /** Vrai pendant que la bande se relit. Un second appui coupe, il ne relance jamais. */
 const litLaPhrase = ref(false)
 const mode = ref<'enfant' | 'parents'>('enfant')
+/** La lecture du dépôt a échoué : la démo s'affiche pour que l'enfant garde sa voix, mais rien
+ *  ne s'écrit tant que la base n'a pas pu être lue. */
+const depotIllisible = ref(false)
+/** Écritures du dépôt en cours : un rechargement au milieu en perdrait la fin. */
+const ecrituresEnCours = ref(0)
 
 /**
  * Le nouveau service worker prend la main tout seul, mais la page affichée reste l'ancienne
  * jusqu'à un rechargement : il fallait donc charger deux fois pour voir une correction, et
  * l'écoute ne vivait que dans l'espace parents, absent de l'écran de l'enfant. Ici elle
- * commence au démarrage. `controller` n'existe pas à la toute première installation, qui
- * passerait sinon pour une mise à jour.
+ * commence au démarrage. À la toute première installation, le service worker prend une page
+ * qui n'en avait pas : cette prise-là n'est pas une mise à jour, les suivantes oui.
  */
 const nouvelleVersionPrete = ref(false)
-if (navigator.serviceWorker?.controller) {
+/** Lu avant la base : le service worker d'un appareil neuf peut prendre la page pendant l'attente. */
+const controleeAuDemarrage = !!navigator.serviceWorker?.controller
+if (navigator.serviceWorker) {
+  let dejaControlee = controleeAuDemarrage
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    nouvelleVersionPrete.value = true
+    if (dejaControlee) nouvelleVersionPrete.value = true
+    dejaControlee = true
   })
 }
+
+const UNE_HEURE_MS = 60 * 60_000
+const ECART_ENTRE_RECHERCHES_MS = 10 * 60_000
+let derniereRechercheMs = 0
+/** Le navigateur ne cherche une version qu'à l'ouverture de la page, et cette tablette ne se
+ *  ferme jamais : sans cette recherche, une correction n'y arriverait pas. */
+async function chercherUneMiseAJour() {
+  if (!navigator.onLine || Date.now() - derniereRechercheMs < ECART_ENTRE_RECHERCHES_MS) return
+  derniereRechercheMs = Date.now()
+  try {
+    await (await navigator.serviceWorker?.getRegistration())?.update()
+  } catch {
+    // serveur ou réseau absent : on redemandera dans une heure
+  }
+}
+
+function chercherAuReveil() {
+  if (document.visibilityState === 'visible') void chercherUneMiseAJour()
+}
+
+/** L'écran reste allumé, donc ni lancement ni réveil ne sont garantis : l'heure qui passe est
+ *  le seul rendez-vous sûr, pour les mises à jour comme pour le journal effacé à minuit. */
+function chaqueHeure() {
+  void chercherUneMiseAJour()
+  if (!depotIllisible.value) void purgerLeJournal().then(() => rafraichirLeJournal())
+}
+let minuterieHoraire: number | null = null
+// un onglet au code plus récent veut une version plus haute de la base : même traitement
+ecouterBaseDepassee(() => {
+  nouvelleVersionPrete.value = true
+})
 
 /** B4 : s'affiche à la sortie de l'espace parents si des modifications restent sans sauvegarde. */
 const rappelSauvegardeVisible = ref(false)
@@ -260,7 +334,7 @@ function surAppui(source: Planche, id: string, debutMs: number, finMs: number) {
   // rien ne s'écrivait en haut, alors que c'est là que le parent relit ce qu'il a dit.
   if (enchainement.value) phrase.value = ajouterALaPhrase(phrase.value, contenu)
   // un mot demandé pendant la relecture l'interrompt : c'est lui qu'on vient de toucher
-  litLaPhrase.value = false
+  if (litLaPhrase.value) arreterLaRelecture()
   void jouerSon(contenu)
   // jamais attendu : le journal ne doit pas retarder d'une milliseconde le mot que
   // l'enfant vient de demander
@@ -279,6 +353,15 @@ const caseAnimee = computed(() =>
   configuration.value?.reglages.animations ? idCaseQuiParle.value : null,
 )
 
+/** Une phrase oubliée à l'écran retiendrait la mise à jour pour toujours : passé ce délai sans
+ *  que personne touche l'écran, on recharge et on la repose. */
+const DELAI_SANS_GESTE_MS = 3 * 60_000
+const longtempsSansGeste = ref(false)
+/** Même sans phrase, l'enfant peut être entre deux demandes, ou le parent devant l'addition. */
+const DELAI_ENTRE_DEUX_GESTES_MS = 30_000
+/** Vrai au démarrage : tant que personne n'a rien touché, une mise à jour ne dérange pas. */
+const ecranDelaisse = ref(true)
+
 /**
  * Le rechargement attend que la tablette ne serve à personne : il couperait sinon un mot en
  * train d'être dit, effacerait une phrase en cours de composition, ou emporterait le
@@ -289,28 +372,97 @@ const tabletteAuRepos = computed(
     mode.value === 'enfant' &&
     idCaseQuiParle.value === null &&
     !litLaPhrase.value &&
-    phrase.value.length === 0,
+    (phrase.value.length === 0 ? ecranDelaisse.value : longtempsSansGeste.value) &&
+    ecrituresEnCours.value === 0,
 )
 watch([nouvelleVersionPrete, tabletteAuRepos], () => {
-  if (nouvelleVersionPrete.value && tabletteAuRepos.value) location.reload()
+  if (nouvelleVersionPrete.value && tabletteAuRepos.value) rechargerSansRienPerdre()
 })
+
+let minuterieSansGeste: number | undefined
+let minuterieEcranDelaisse: number | undefined
+function attendreLeRepos() {
+  longtempsSansGeste.value = false
+  window.clearTimeout(minuterieSansGeste)
+  minuterieSansGeste = window.setTimeout(() => (longtempsSansGeste.value = true), DELAI_SANS_GESTE_MS)
+}
+function noterUnGeste() {
+  attendreLeRepos()
+  ecranDelaisse.value = false
+  window.clearTimeout(minuterieEcranDelaisse)
+  minuterieEcranDelaisse = window.setTimeout(() => (ecranDelaisse.value = true), DELAI_ENTRE_DEUX_GESTES_MS)
+}
+/** Le contacteur et le clavier n'émettent aucun `pointerdown`. */
+const GESTES = ['pointerdown', 'keydown', 'click'] as const
+
+const CLE_REPRISE = 'mes-mots:reprise'
+interface Reprise {
+  phrase: PhraseEnCours
+  idContexte: string | null
+  idPage: string | null
+}
+
+/** Ce que l'enfant avait sous les yeux traverse le rechargement, et lui seul : sessionStorage
+ *  meurt avec l'onglet. */
+const recharger = () => location.reload()
+
+function rechargerSansRienPerdre() {
+  const reprise: Reprise = {
+    phrase: phrase.value,
+    idContexte: idContexteChoisi.value,
+    idPage: idPageChoisie.value,
+  }
+  try {
+    sessionStorage.setItem(CLE_REPRISE, JSON.stringify(reprise))
+  } catch {
+    // stockage refusé : mieux vaut une phrase perdue qu'une tablette jamais à jour
+  }
+  recharger()
+}
+
+function reprendreOuLEnfantEnEtait() {
+  try {
+    const brute = sessionStorage.getItem(CLE_REPRISE)
+    if (!brute) return
+    sessionStorage.removeItem(CLE_REPRISE)
+    const reprise = JSON.parse(brute) as Reprise
+    if (enchainement.value) phrase.value = reprise.phrase
+    idContexteChoisi.value = reprise.idContexte
+    idPageChoisie.value = reprise.idPage
+    rearmerRetour()
+  } catch {
+    // reprise illisible : on démarre comme d'habitude
+  }
+}
 
 /** `apres` sert à la relecture de la phrase : le mot suivant part quand celui-ci finit.
  *  Une coupure ne l'appelle jamais, `LecteurAudio` détache ses rappels, et la chaîne
  *  s'arrête donc d'elle-même. */
+/** Monte à chaque mot lancé et à chaque coupure : une voix lue trop tard dans la base se tait. */
+let numeroAppui = 0
+const DELAI_VOIX_DE_LA_FAMILLE_MS = 2000
+
 async function jouerSon(contenu: CaseCommunication, apres?: () => void) {
+  const appui = ++numeroAppui
   const surFin = () => {
     if (idCaseQuiParle.value === contenu.id) idCaseQuiParle.value = null
-    apres?.()
   }
   idCaseQuiParle.value = contenu.id
+  const page = configuration.value && toutesLesPlanches(configuration.value).find((p) => p.buttons.some((b) => b.id === contenu.id))
+  lecteur.langue = page ? langueDePlanche(page) : null
   const voix = voixDeCase(contenu)
-  if (voix.genre === 'synthese') return lecteur.lireTexte(voix.texte, surFin)
-  if (voix.genre === 'livre') return lecteur.jouer(urlLivree(`sons/${voix.idSon}.mp3`), surFin)
-  const son = await lireSon(voix.idSon)
+  if (voix.genre === 'synthese') return lecteur.lireTexte(voix.texte, surFin, apres)
+  if (voix.genre === 'livre') return lecteur.jouer(urlLivree(`sons/${voix.idSon}.mp3`), contenu.vocalization, surFin, apres)
+  // une base qui se tait laisserait le mot muet et la case allumée
+  const son = await Promise.race([
+    lireSon(voix.idSon),
+    new Promise<undefined>((ok) => window.setTimeout(() => ok(undefined), DELAI_VOIX_DE_LA_FAMILLE_MS)),
+  ])
+  // un autre mot a été touché pendant la lecture de la base : c'est lui qui parle
+  if (appui !== numeroAppui) return
   // une voix de la famille dont le blob a disparu laissait le mot muet : la tablette le lit
-  if (son) lecteur.jouerBlob(son, surFin)
-  else lecteur.lireTexte(contenu.vocalization, surFin)
+  if (son) lecteur.jouerBlob(son, contenu.vocalization, surFin, apres)
+  else lecteur.lireTexte(contenu.vocalization, surFin, apres)
 }
 
 /** Relit toute la phrase, voix par voix. Toucher la bande pendant qu'elle parle coupe. */
@@ -331,8 +483,22 @@ function lireDepuis(rang: number) {
   void jouerSon(contenu, () => lireDepuis(rang + 1))
 }
 
+/** Des mots d'une langue ne se relisent pas avec la voix de l'autre. `sync` : la phrase reprise
+ *  après un rechargement se pose juste après ce changement, et doit y survivre. */
+watch(
+  langueDesMots,
+  () => {
+    arreterLaRelecture()
+    phrase.value = []
+    dernierePhrase.value = ''
+    derniereCase.value = null
+  },
+  { flush: 'sync' },
+)
+
 function arreterLaRelecture() {
   litLaPhrase.value = false
+  numeroAppui += 1
   lecteur.couper()
   // `couper` détache ses rappels, donc `surFin` ne part jamais : sans cette ligne la case
   // gardait son halo indéfiniment, et l'enfant lisait « je parle » sur une case muette
@@ -365,6 +531,11 @@ function reprendreVerrouEcran() {
   if (document.visibilityState === 'visible') void garderEcranAllume()
 }
 
+// une base illisible se relit au réveil de la tablette, jamais en boucle : seul un réveil le déclenche
+function relireLeDepotAuReveil() {
+  if (document.visibilityState === 'visible' && depotIllisible.value && tabletteAuRepos.value) rechargerSansRienPerdre()
+}
+
 /** Applique le choix de photo puis de son (P4, P8) : composition pure, réutilisée par
  *  l'ajout, l'ajout sur nouvelle page et la modification. */
 function avecMediaAppliques(
@@ -394,90 +565,191 @@ function idCasePosee(
   return toutesLesPlanches(configuration).find((p) => p.id === idPlanche)?.grid.order[ligne]?.[colonne] ?? undefined
 }
 
-/** Écrit ou efface le blob correspondant au choix du parent, une fois l'écran déjà à jour :
- *  la persistance du blob ne doit jamais retarder l'affichage. */
-async function persisterMediaChoisi(champ: 'image_id' | 'sound_id', idCase: string, choix: MediaChoisi): Promise<void> {
-  if (choix.statut === 'nouveau') {
-    await (champ === 'image_id' ? enregistrerImage(idCase, choix.blob) : enregistrerSon(idCase, choix.blob))
-  } else if (choix.statut === 'aucun') {
-    await (champ === 'image_id' ? effacerImage(idCase) : effacerSon(idCase))
-  }
-}
-
-/** Vrai si une autre case de la configuration réutilise encore cette référence personnalisée :
- *  protège les blobs si un mot supprimé puis recréé a repris le même identifiant (P3 + P4/P8),
- *  cas limite mais réel puisque `supprimerCase` libère l'identifiant pour un nouveau mot. */
-function referenceEncoreUtilisee(configuration: Configuration, champ: 'image_id' | 'sound_id', idPerso: string): boolean {
-  return toutesLesPlanches(configuration).some((planche) =>
-    planche.buttons.some((bouton) => identifiantPersonnalise(bouton[champ]) === idPerso),
-  )
+/** Le choix du parent traduit pour le dépôt : la photo ou la voix à poser, ou à retirer. */
+function mediasDuChoix(idCase: string | undefined, choix: MediaChoisi): Medias | undefined {
+  if (!idCase) return undefined
+  if (choix.statut === 'nouveau') return { ecrire: new Map([[idCase, choix.blob]]) }
+  if (choix.statut === 'aucun') return { effacer: [idCase] }
+  return undefined
 }
 
 /** Vide tant que tout passe. Un dépôt qui rejette laissait l'écran affirmer que le
  *  changement était gardé, alors qu'il disparaîtrait au rechargement (D13). */
 const erreurEnregistrement = ref('')
 
-/** Toute écriture du dépôt passe par ici, pour que l'échec se voie au lieu de finir en console. */
-async function ecrireAuDepot(quoi: string, ecriture: () => Promise<void>): Promise<void> {
+interface Suite {
+  configuration: Configuration
+  images?: Medias
+  sons?: Medias
+  remplacerLesMedias?: boolean
+  sansEcraser?: boolean
+  /** Remplace l'écriture ordinaire (la remise à neuf passe par sa propre transaction). */
+  ecrire?: () => Promise<void>
+  /** Ce qui change à l'écran avec la configuration : volume, page choisie, retour chez l'enfant. */
+  surAffichage?: () => void
+}
+
+interface Geste {
+  quoi: string
+  /** Reçoit la configuration telle qu'elle est quand le geste s'exécute, pas quand il est demandé. */
+  suite: (depart: Configuration) => Suite | undefined
+  /** Photos, voix, remplacement : l'écran ne change qu'une fois l'écriture faite. */
+  affichageApresCoup?: boolean
+  /** Restauration complète ou remise à neuf : possible sur une base non lue, sans délai. */
+  remplacement?: boolean
+}
+
+/** Les gestes qui attendent leur tour derrière un geste affiché après coup. */
+let gestesEnChaine = 0
+let chaine: Promise<void> = Promise.resolve()
+/** Monte à chaque échec : un succès n'efface que le message que le parent avait déjà sous les
+ *  yeux en faisant son geste, pas celui d'une photo refusée pendant qu'il attendait. */
+let echecs = 0
+const remplacementsEnCours = ref(0)
+
+/** Une restauration n'a pas de délai, mais une base qui se tait laisserait l'écran figé. */
+const DELAI_REMPLACEMENT_TROP_LONG_MS = 2 * 60_000
+const remplacementTropLong = ref(false)
+let minuterieRemplacement: number | undefined
+watch(remplacementsEnCours, (nombre) => {
+  window.clearTimeout(minuterieRemplacement)
+  remplacementTropLong.value = false
+  if (nombre === 0) return
+  minuterieRemplacement = window.setTimeout(() => (remplacementTropLong.value = true), DELAI_REMPLACEMENT_TROP_LONG_MS)
+})
+
+/**
+ * Tout geste qui écrit passe ici. Un geste affiché après coup, ou arrivé derrière un autre,
+ * attend son tour : il lirait sinon la configuration d'avant le geste en cours et l'écraserait
+ * en passant second. Un geste simple, chaîne vide, part tout de suite comme avant : l'écran
+ * suit le doigt sans attendre le dépôt. Il compte dans `ecrituresEnCours` dès son entrée, pour
+ * qu'une mise à jour ne recharge pas la page avant lui.
+ */
+function jouer(geste: Geste): Promise<void> {
+  ecrituresEnCours.value += 1
+  const echecsVus = echecs
+  if (geste.remplacement) remplacementsEnCours.value += 1
+  const termine = () => {
+    ecrituresEnCours.value -= 1
+    if (geste.remplacement) remplacementsEnCours.value -= 1
+  }
+  if (!geste.affichageApresCoup && gestesEnChaine === 0) return executer(geste, echecsVus).finally(termine)
+  gestesEnChaine += 1
+  const execution = chaine
+    .then(() => executer(geste, echecsVus))
+    .finally(() => {
+      gestesEnChaine -= 1
+      termine()
+    })
+  chaine = execution
+  return execution
+}
+
+/** Ne rejette jamais : un geste qui lève ne casse pas la chaîne, l'échec se voit à l'écran. */
+async function executer(geste: Geste, echecsVus: number): Promise<void> {
   try {
-    await ecriture()
-    erreurEnregistrement.value = ''
+    // refusé avant de toucher l'écran : afficher un changement qui ne sera pas gardé serait mentir
+    if (depotIllisible.value && !geste.remplacement) throw new DepotNonLu()
+    if (!configuration.value) return
+    const suite = geste.suite(toRaw(configuration.value))
+    if (!suite) return
+    if (!geste.affichageApresCoup) appliquerALAffichage(suite)
+    const ecriture = suite.ecrire
+      ? suite.ecrire()
+      : enregistrer({
+          configuration: suite.configuration,
+          images: suite.images,
+          sons: suite.sons,
+          remplacerLesMedias: suite.remplacerLesMedias,
+          sansEcraser: suite.sansEcraser,
+        })
+    // une restauration peut durer : elle n'a pas de délai, un message dit d'attendre. Coincée
+    // derrière un geste muet, elle est rejetée avec lui.
+    await (geste.remplacement ? ecriture : avantLeDelai(ecriture))
+    // avant l'affichage : c'est lui qui retient les langues, et jamais d'une base non lue
+    if (geste.remplacement) depotIllisible.value = false
+    if (geste.affichageApresCoup) appliquerALAffichage(suite)
+    if (echecs === echecsVus) erreurEnregistrement.value = ''
   } catch (cause) {
-    console.error(`${quoi} : non enregistré`, cause)
-    // Un autre onglet a écrit entre-temps : refaire le geste ne servirait à rien, et
-    // insister effacerait son travail. On dit quoi faire, et ce n'est pas la même chose.
-    erreurEnregistrement.value =
-      cause instanceof ConfigurationDepassee
-        ? cause.message
-        : "Le dernier changement n'a pas pu être enregistré. Refaites-le. S'il échoue encore, redémarrez la tablette."
+    console.error(`${geste.quoi} : non enregistré`, cause)
+    if (cause instanceof DepotSansReponse) {
+      declarerLeDepotSansReponse()
+      depotIllisible.value = true
+    }
+    echecs += 1
+    erreurEnregistrement.value = messageDEchec(cause)
   }
 }
 
-async function surBasculer(idPlanche: string, idCase: string) {
-  if (!configuration.value) return
-  // toRaw : configuration.value est un proxy réactif, IndexedDB ne sait pas le cloner et
-  // l'échec passait inaperçu, laissant la bascule affichée mais jamais enregistrée
-  const suivante = marquerModifiee(basculerVisibilite(toRaw(configuration.value), idPlanche, idCase))
-  configuration.value = suivante
-  // une bascule perdue au rechargement serait un bug grave : on enregistre tout de suite
-  await ecrireAuDepot('bascule', () => enregistrerConfiguration(suivante))
+function appliquerALAffichage(suite: Suite) {
+  configuration.value = suite.configuration
+  suite.surAffichage?.()
 }
 
-/** L'ordre compte : la vignette lit le dépôt dès que la référence `perso/…` paraît dans la
- *  configuration. Écrire le blob après l'affichage laissait la carte des parents vide jusqu'au
- *  rechargement suivant. Un échec d'écriture laisse donc l'écran sur l'état d'avant plutôt que
- *  sur une case qui pointe une photo absente (dette D13 : le dire à l'écran). */
-async function appliquerAuDepotPuisAAffichage(
-  suivante: Configuration,
-  idCase: string | undefined,
+function messageDEchec(cause: unknown): string {
+  if ([ConfigurationDepassee, DepotNonLu, DepotSansReponse, MediaDejaPresent].some((type) => cause instanceof type)) {
+    return (cause as Error).message
+  }
+  if ((cause as { name?: string } | null)?.name === 'QuotaExceededError') {
+    return t("La tablette n'a plus de place : ce changement n'est pas enregistré. Supprimez des photos ou des applications de la tablette, puis refaites-le.")
+  }
+  return t("Le dernier changement n'a pas pu être enregistré. Refaites-le. S'il échoue encore, redémarrez la tablette.")
+}
+
+/** Un geste de mots seuls : la configuration d'après se calcule sur celle d'avant. */
+function jouerSimple(quoi: string, transformer: (depart: Configuration) => Configuration): Promise<void> {
+  return jouer({ quoi, suite: (depart) => ({ configuration: marquerModifiee(transformer(depart)) }) })
+}
+
+/** Un geste qui pose ou retire la photo et la voix d'un mot, dans la même écriture que ses mots. */
+function jouerAvecMedias(
+  quoi: string,
+  transformer: (depart: Configuration) => { configuration: Configuration; idCase: string | undefined },
   photo: MediaChoisi,
   son: MediaChoisi,
-  echec: string,
-) {
-  await ecrireAuDepot(echec, async () => {
-    if (idCase) {
-      await persisterMediaChoisi('image_id', idCase, photo)
-      await persisterMediaChoisi('sound_id', idCase, son)
-    }
-    configuration.value = suivante
-    await enregistrerConfiguration(suivante)
+): Promise<void> {
+  return jouer({
+    quoi,
+    affichageApresCoup: true,
+    suite: (depart) => {
+      const { configuration, idCase } = transformer(depart)
+      return {
+        configuration: marquerModifiee(configuration),
+        images: mediasDuChoix(idCase, photo),
+        sons: mediasDuChoix(idCase, son),
+      }
+    },
   })
 }
 
-async function surModifier(
+function surBasculer(idPlanche: string, idCase: string) {
+  // une bascule perdue au rechargement serait un bug grave : on enregistre tout de suite
+  return jouerSimple('bascule', (depart) => basculerVisibilite(depart, idPlanche, idCase))
+}
+
+/** L'ordre compte : la vignette lit le dépôt dès que la référence `perso/…` paraît dans la
+ *  configuration. Les mots, la photo et la voix s'écrivent donc ensemble, et l'écran ne change
+ *  qu'après. Un échec d'écriture laisse l'écran sur l'état d'avant plutôt que sur une case qui
+ *  pointe une photo absente. */
+function surModifier(
   idPlanche: string,
   idCase: string,
   champs: ChampsModifiables,
   photo: MediaChoisi,
   son: MediaChoisi,
 ) {
-  if (!configuration.value) return
-  const modifiee = modifierCase(toRaw(configuration.value), idPlanche, idCase, champs)
-  const suivante = marquerModifiee(avecMediaAppliques(modifiee, idPlanche, idCase, photo, son))
-  await appliquerAuDepotPuisAAffichage(suivante, idCase, photo, son, 'modification non enregistrée')
+  return jouerAvecMedias(
+    'modification',
+    (depart) => ({
+      configuration: avecMediaAppliques(modifierCase(depart, idPlanche, idCase, champs), idPlanche, idCase, photo, son),
+      idCase,
+    }),
+    photo,
+    son,
+  )
 }
 
-async function surAjouter(
+function surAjouter(
   idPlanche: string,
   ligne: number,
   colonne: number,
@@ -485,14 +757,19 @@ async function surAjouter(
   photo: MediaChoisi,
   son: MediaChoisi,
 ) {
-  if (!configuration.value) return
-  const posee = ajouterCase(toRaw(configuration.value), idPlanche, ligne, colonne, champs)
-  const idCase = idCasePosee(posee, idPlanche, ligne, colonne)
-  const suivante = marquerModifiee(idCase ? avecMediaAppliques(posee, idPlanche, idCase, photo, son) : posee)
-  await appliquerAuDepotPuisAAffichage(suivante, idCase, photo, son, 'ajout non enregistré')
+  return jouerAvecMedias(
+    'ajout',
+    (depart) => {
+      const posee = ajouterCase(depart, idPlanche, ligne, colonne, champs)
+      const idCase = idCasePosee(posee, idPlanche, ligne, colonne)
+      return { configuration: idCase ? avecMediaAppliques(posee, idPlanche, idCase, photo, son) : posee, idCase }
+    },
+    photo,
+    son,
+  )
 }
 
-async function surAjouterSurNouvellePage(
+function surAjouterSurNouvellePage(
   idContexte: string,
   ligne: number,
   colonne: number,
@@ -500,144 +777,108 @@ async function surAjouterSurNouvellePage(
   photo: MediaChoisi,
   son: MediaChoisi,
 ) {
-  if (!configuration.value) return
-  const posee = ajouterCaseSurNouvellePage(toRaw(configuration.value), idContexte, ligne, colonne, champs)
-  const nouvellePage = posee.contextes.find((c) => c.id === idContexte)?.pages.at(-1)
-  const idCase = nouvellePage ? idCasePosee(posee, nouvellePage.id, ligne, colonne) : undefined
-  const suivante = marquerModifiee(
-    nouvellePage && idCase ? avecMediaAppliques(posee, nouvellePage.id, idCase, photo, son) : posee,
+  return jouerAvecMedias(
+    'nouvelle page',
+    (depart) => {
+      const posee = ajouterCaseSurNouvellePage(depart, idContexte, ligne, colonne, champs)
+      const nouvellePage = posee.contextes.find((c) => c.id === idContexte)?.pages.at(-1)
+      const idCase = nouvellePage ? idCasePosee(posee, nouvellePage.id, ligne, colonne) : undefined
+      return {
+        configuration: nouvellePage && idCase ? avecMediaAppliques(posee, nouvellePage.id, idCase, photo, son) : posee,
+        idCase,
+      }
+    },
+    photo,
+    son,
   )
-  await appliquerAuDepotPuisAAffichage(suivante, idCase, photo, son, 'nouvelle page non enregistrée')
 }
 
-/** Purge les blobs des cases supprimées et non annulées durant la session parents (P4, P8),
- *  sauf si leur identifiant a entre-temps été repris par une autre case (P3). */
-async function surPurgerSuppressions(casesSupprimees: CaseCommunication[]) {
-  if (!configuration.value) return
-  const actuelle = toRaw(configuration.value)
-  await Promise.all(
-    casesSupprimees.flatMap((caseCommunication) => {
-      const taches: Promise<void>[] = []
-      const idImage = identifiantPersonnalise(caseCommunication.image_id)
-      if (idImage && !referenceEncoreUtilisee(actuelle, 'image_id', idImage)) taches.push(effacerImage(idImage))
-      const idSon = identifiantPersonnalise(caseCommunication.sound_id)
-      if (idSon && !referenceEncoreUtilisee(actuelle, 'sound_id', idSon)) taches.push(effacerSon(idSon))
-      return taches
-    }),
-  )
+/** Purge les blobs que plus aucun mot n'utilise, à la fermeture de l'espace parents (P4, P8).
+ *  Elle relit la configuration enregistrée : une suppression refusée par le dépôt laisse donc
+ *  sa photo et sa voix en place, et un identifiant repris par une autre case reste protégé (P3). */
+function surPurgerSuppressions() {
+  void purgerLesOrphelins()
 }
 
 /** P6 : le parent a choisi le mot, puis sa nouvelle place, parfois sur une autre page.
  *  Aucune autre case ne bouge. */
-async function surDeplacer(
+function surDeplacer(
   idPlancheDepart: string,
   idCase: string,
   idPlancheArrivee: string,
   ligne: number,
   colonne: number,
 ) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(
-    deplacerCase(toRaw(configuration.value), idPlancheDepart, idCase, idPlancheArrivee, ligne, colonne),
+  return jouerSimple('déplacement', (depart) =>
+    deplacerCase(depart, idPlancheDepart, idCase, idPlancheArrivee, ligne, colonne),
   )
-  configuration.value = suivante
-  await ecrireAuDepot('déplacement', () => enregistrerConfiguration(suivante))
 }
 
 /** P6 : deux mots échangent leur place. La planche de la famille est souvent pleine, sans
  *  emplacement libre où poser quoi que ce soit. */
-async function surEchanger(
-  idPlancheA: string,
-  idPremier: string,
-  idPlancheB: string,
-  idSecond: string,
-) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(
-    echangerCases(toRaw(configuration.value), idPlancheA, idPremier, idPlancheB, idSecond),
-  )
-  configuration.value = suivante
-  await ecrireAuDepot('échange', () => enregistrerConfiguration(suivante))
+function surEchanger(idPlancheA: string, idPremier: string, idPlancheB: string, idSecond: string) {
+  return jouerSimple('échange', (depart) => echangerCases(depart, idPlancheA, idPremier, idPlancheB, idSecond))
 }
 
 /** Un contexte nouveau, renommé ou supprimé change la barre du haut de l'enfant : chacune de
  *  ces écritures est aussi grave qu'une bascule, donc elle passe par le même chemin. */
-async function surAjouterContexte(nom: string) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(ajouterContexte(toRaw(configuration.value), nom))
-  configuration.value = suivante
-  await ecrireAuDepot('création du contexte', () => enregistrerConfiguration(suivante))
+function surAjouterContexte(nom: string) {
+  return jouerSimple('création du contexte', (depart) => ajouterContexte(depart, nom))
 }
 
-async function surRenommerContexte(idContexte: string, nom: string) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(renommerContexte(toRaw(configuration.value), idContexte, nom))
-  configuration.value = suivante
-  await ecrireAuDepot('renommage du contexte', () => enregistrerConfiguration(suivante))
+function surRenommerContexte(idContexte: string, nom: string) {
+  return jouerSimple('renommage du contexte', (depart) => renommerContexte(depart, idContexte, nom))
 }
 
 /**
- * L'image d'un bouton de contexte. Le blob part d'abord, la référence ensuite : dans
- * l'autre sens, un rechargement tombant entre les deux montrerait un bouton qui pointe
- * une image absente.
+ * L'image d'un bouton de contexte. Le blob et la référence s'écrivent dans la même
+ * transaction : un rechargement ne peut pas tomber entre les deux et montrer un bouton qui
+ * pointe une image absente.
  */
-async function surImageDeContexte(idContexte: string, image: Blob) {
-  if (!configuration.value) return
+function surImageDeContexte(idContexte: string, image: Blob) {
   const cle = identifiantPersonnalise(imagePersonnaliseeDeContexte(idContexte))!
-  await ecrireAuDepot("image du contexte", async () => {
-    await enregistrerImage(cle, image)
-    const suivante = marquerModifiee(
-      changerImageDeContexte(toRaw(configuration.value!), idContexte, imagePersonnaliseeDeContexte(idContexte)),
-    )
-    configuration.value = suivante
-    await enregistrerConfiguration(suivante)
+  return jouer({
+    quoi: 'image du contexte',
+    affichageApresCoup: true,
+    suite: (depart) => ({
+      configuration: marquerModifiee(
+        changerImageDeContexte(depart, idContexte, imagePersonnaliseeDeContexte(idContexte)),
+      ),
+      images: { ecrire: new Map([[cle, image]]) },
+    }),
   })
 }
 
-async function surSupprimerContexte(idContexte: string) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(supprimerContexte(toRaw(configuration.value), idContexte))
-  configuration.value = suivante
-  await ecrireAuDepot('suppression du contexte', () => enregistrerConfiguration(suivante))
+function surSupprimerContexte(idContexte: string) {
+  return jouerSimple('suppression du contexte', (depart) => supprimerContexte(depart, idContexte))
 }
 
-async function surRestaurerContexte(contexte: Contexte, rang: number) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(restaurerContexte(toRaw(configuration.value), contexte, rang))
-  configuration.value = suivante
-  await ecrireAuDepot('annulation de la suppression du contexte', () => enregistrerConfiguration(suivante))
-}
-
-async function surSupprimer(idPlanche: string, idCase: string) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(supprimerCase(toRaw(configuration.value), idPlanche, idCase))
-  configuration.value = suivante
-  await ecrireAuDepot('suppression', () => enregistrerConfiguration(suivante))
-}
-
-async function surRestaurer(
-  idPlanche: string,
-  ligne: number,
-  colonne: number,
-  caseARestaurer: CaseCommunication,
-) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(
-    restaurerCase(toRaw(configuration.value), idPlanche, ligne, colonne, caseARestaurer),
+function surRestaurerContexte(contexte: Contexte, rang: number) {
+  return jouerSimple('annulation de la suppression du contexte', (depart) =>
+    restaurerContexte(depart, contexte, rang),
   )
-  configuration.value = suivante
-  await ecrireAuDepot('restauration', () => enregistrerConfiguration(suivante))
+}
+
+function surSupprimer(idPlanche: string, idCase: string) {
+  return jouerSimple('suppression', (depart) => supprimerCase(depart, idPlanche, idCase))
+}
+
+function surRestaurer(idPlanche: string, ligne: number, colonne: number, caseARestaurer: CaseCommunication) {
+  return jouerSimple('restauration', (depart) => restaurerCase(depart, idPlanche, ligne, colonne, caseARestaurer))
 }
 
 /** P9 : chaque réglage prend effet tout de suite, sans bouton « appliquer ». Le parent juge
  *  le résultat en réappuyant sur une case, au lieu de l'imaginer. */
-async function surReglerReglages(champs: Partial<Reglages>) {
-  if (!configuration.value) return
-  const brute = toRaw(configuration.value)
-  const suivante = marquerModifiee({ ...brute, reglages: { ...brute.reglages, ...champs } })
-  configuration.value = suivante
-  if (champs.volume !== undefined) lecteur.reglerVolume(volumeDe(champs.volume))
-  await ecrireAuDepot('réglage', () => enregistrerConfiguration(suivante))
+function surReglerReglages(champs: Partial<Reglages>) {
+  return jouer({
+    quoi: 'réglage',
+    suite: (depart) => ({
+      configuration: marquerModifiee({ ...depart, reglages: { ...depart.reglages, ...champs } }),
+      surAffichage: () => {
+        if (champs.volume !== undefined) lecteur.reglerVolume(volumeDe(champs.volume))
+      },
+    }),
+  })
 }
 
 /**
@@ -645,22 +886,15 @@ async function surReglerReglages(champs: Partial<Reglages>) {
  * part au dépôt : réenregistrer `configuration.value` laisserait l'écran de l'enfant à
  * l'ancienne forme, et la mère croirait le changement fait.
  */
-async function surChangerForme(forme: FormeDeGrille) {
-  if (!configuration.value) return
-  const suivante = marquerModifiee(changerFormeDeGrille(toRaw(configuration.value), forme))
-  configuration.value = suivante
-  await ecrireAuDepot('forme de la grille', () => enregistrerConfiguration(suivante))
+function surChangerForme(forme: FormeDeGrille) {
+  return jouerSimple('forme de la grille', (depart) => changerFormeDeGrille(depart, forme))
 }
 
-async function surReglerRetourAutomatique(actif: boolean) {
-  if (!configuration.value) return
-  const brute = toRaw(configuration.value)
-  const suivante = marquerModifiee({
-    ...brute,
-    reglages: { ...brute.reglages, retourAutomatique: actif },
-  })
-  configuration.value = suivante
-  await ecrireAuDepot('réglage', () => enregistrerConfiguration(suivante))
+function surReglerRetourAutomatique(actif: boolean) {
+  return jouerSimple('réglage', (depart) => ({
+    ...depart,
+    reglages: { ...depart.reglages, retourAutomatique: actif },
+  }))
 }
 
 function ouvrirEspaceParents() {
@@ -671,9 +905,58 @@ function ouvrirEspaceParents() {
 }
 
 /** B2 : le téléchargement a déjà eu lieu dans SauvegardeParents, il ne reste qu'à persister le drapeau. */
-async function surSauvegarder(configurationSauvegardee: Configuration) {
-  configuration.value = configurationSauvegardee
-  await ecrireAuDepot('drapeau de sauvegarde', () => enregistrerConfiguration(configurationSauvegardee))
+function surSauvegarder(sauvegardee: Configuration) {
+  return jouer({
+    quoi: 'drapeau de sauvegarde',
+    // un mot changé pendant la fabrication du fichier n'y est pas : le rappel doit revenir
+    suite: (depart) => (depart === toRaw(sauvegardee) ? { configuration: marquerSauvegardee(depart) } : undefined),
+  })
+}
+
+/**
+ * Ajouter des planches sans toucher au reste. La graine ne s'applique qu'au premier
+ * lancement, et remplacer effacerait le travail de la famille : c'est le seul chemin pour
+ * lui livrer une planche toute faite une fois sa tablette en service.
+ */
+function surAjouterPlanches(configurationApportee: Configuration, ressourcesPersonnalisees: Map<string, Uint8Array>) {
+  return jouer({
+    quoi: 'ajout de planches',
+    affichageApresCoup: true,
+    suite: (depart) => {
+      const fusion = fusionnerContextes(depart, configurationApportee)
+      if (fusion.ajoutes.length === 0) return undefined
+
+      // seuls les médias des contextes réellement ajoutés : écrire les autres remplirait le
+      // dépôt de blobs que plus aucun mot ne réclame. L'image du bouton compte comme les
+      // autres, sinon le contexte arrive et l'enfant ne reconnaît pas son monde.
+      const idsAjoutes = new Set(
+        fusion.ajoutes.flatMap((contexte) => [
+          identifiantPersonnalise(contexte.ext_mesmots_image),
+          ...contexte.pages.flatMap((page) =>
+            page.buttons.flatMap((contenu) => [
+              identifiantPersonnalise(contenu.image_id),
+              identifiantPersonnalise(contenu.sound_id),
+            ]),
+          ),
+        ]).filter((id): id is string => !!id),
+      )
+      const aEcrire = new Map(
+        [...ressourcesPersonnalisees].filter(([chemin]) => {
+          const id = identifiantPersonnaliseDuChemin(chemin)
+          return !!id && idsAjoutes.has(id)
+        }),
+      )
+      // fabriqués avant l'ouverture de la transaction : rien d'autre qu'une requête IndexedDB
+      // ne doit s'y attendre
+      const medias = mediasPersonnalises(aEcrire)
+      return {
+        configuration: marquerModifiee(fusion.configuration),
+        images: { ecrire: medias.images },
+        sons: { ecrire: medias.sons },
+        sansEcraser: true,
+      }
+    },
+  })
 }
 
 /**
@@ -681,83 +964,54 @@ async function surSauvegarder(configurationSauvegardee: Configuration) {
  * on revient donc au départ comme au premier chargement. L'écran de l'enfant se recompose
  * avec la configuration importée.
  *
- * Les photos et sons personnalisés de l'archive sont réécrits dans leurs magasins avant
- * l'affichage : sans ça, restaurer sur une tablette neuve rendrait les mots muets et sans
- * visage, exactement ce que la sauvegarde existe pour éviter.
+ * Les photos et sons de l'archive s'écrivent dans la même transaction que les mots, et tout
+ * ce que le fichier n'apporte pas est effacé avec : tout passe ou rien ne change. Une écriture
+ * refusée laisse l'ancienne configuration, ses photos et ses voix intactes, et le parent le lit
+ * à l'écran. On garde ce que l'archive a réellement apporté, pas ce que la configuration
+ * référence : un blob local référencé mais absent du fichier ferait illusion.
  */
-/**
- * Ajouter des planches sans toucher au reste. La graine ne s'applique qu'au premier
- * lancement, et remplacer effacerait le travail de la famille : c'est le seul chemin pour
- * lui livrer une planche toute faite une fois sa tablette en service.
- */
-async function surAjouterPlanches(
-  configurationApportee: Configuration,
-  ressourcesPersonnalisees: Map<string, Uint8Array>,
-) {
-  if (!configuration.value) return
-  const fusion = fusionnerContextes(toRaw(configuration.value), configurationApportee)
-  if (fusion.ajoutes.length === 0) return
-
-  // seuls les médias des contextes réellement ajoutés : écrire les autres remplirait le
-  // dépôt de blobs que plus aucun mot ne réclame. L'image du bouton compte comme les
-  // autres, sinon le contexte arrive et l'enfant ne reconnaît pas son monde.
-  const idsAjoutes = new Set(
-    fusion.ajoutes.flatMap((contexte) => [
-      identifiantPersonnalise(contexte.ext_mesmots_image),
-      ...contexte.pages.flatMap((page) =>
-        page.buttons.flatMap((contenu) => [
-          identifiantPersonnalise(contenu.image_id),
-          identifiantPersonnalise(contenu.sound_id),
-        ]),
-      ),
-    ]).filter((id): id is string => !!id),
-  )
-  const aEcrire = new Map(
-    [...ressourcesPersonnalisees].filter(([chemin]) => {
-      const id = identifiantPersonnaliseDuChemin(chemin)
-      return !!id && idsAjoutes.has(id)
-    }),
-  )
-
-  const suivante = marquerModifiee(fusion.configuration)
-  await ecrireAuDepot('ajout de planches', async () => {
-    await restaurerRessourcesPersonnalisees(aEcrire)
-    configuration.value = suivante
-    await enregistrerConfiguration(suivante)
-  })
-}
-
-async function surRestaurerSauvegarde(
+function surRestaurerSauvegarde(
   configurationRestauree: Configuration,
   ressourcesPersonnalisees: Map<string, Uint8Array>,
 ) {
-  // Une écriture de photo ou de voix qui échoue remonte désormais jusqu'ici : la
-  // restauration s'arrête alors avant d'afficher une configuration à moitié servie, et le
-  // parent le lit à l'écran au lieu de découvrir des mots muets plus tard.
-  // Ce que le fichier n'apporte pas retombe sur le média livré : la purge qui suit efface
-  // les blobs correspondants, et une référence conservée pointerait alors dans le vide.
-  const restauree = replierSurLesMediasLivres(configurationRestauree, ressourcesPersonnalisees)
-  await ecrireAuDepot('restauration de la sauvegarde', async () => {
-    await restaurerRessourcesPersonnalisees(ressourcesPersonnalisees)
-    // On garde ce que l'archive a réellement apporté, pas ce que la configuration référence :
-    // un blob local référencé mais absent du fichier aurait fait illusion, la photo d'un autre
-    // mot ou d'une autre époque à la place d'un repli honnête. Et ce qui n'est plus référencé
-    // par personne partirait sinon pour toujours, restauration après restauration.
-    const apportes = [...ressourcesPersonnalisees.keys()]
-    const idsApportes = (prefixe: string) =>
-      apportes.filter((c) => c.startsWith(prefixe)).map(identifiantPersonnaliseDuChemin).filter((id): id is string => !!id)
-    await purgerRessourcesOrphelines(idsApportes('images/'), idsApportes('sons/'))
-    configuration.value = restauree
-    idContexteChoisi.value = null
-    idPageChoisie.value = null
-    mode.value = 'enfant'
-    await enregistrerConfiguration(restauree)
+  return jouer({
+    quoi: 'restauration de la sauvegarde',
+    affichageApresCoup: true,
+    remplacement: true,
+    suite: (depart) => {
+      // Ce que le fichier n'apporte pas retombe sur le média livré : les blobs correspondants
+      // sont effacés par la restauration, et une référence conservée pointerait dans le vide.
+      // la langue est celle du parent qui tient la tablette, pas celle du fichier
+      const restauree = replierSurLesMediasLivres(
+        { ...configurationRestauree, reglages: { ...configurationRestauree.reglages, langue: depart.reglages.langue } },
+        ressourcesPersonnalisees,
+      )
+      // fabriqués avant l'ouverture de la transaction, voir surAjouterPlanches
+      const medias = mediasPersonnalises(ressourcesPersonnalisees)
+      return {
+        configuration: restauree,
+        images: { ecrire: medias.images },
+        sons: { ecrire: medias.sons },
+        remplacerLesMedias: true,
+        surAffichage: () => {
+          idContexteChoisi.value = null
+          idPageChoisie.value = null
+          // en dernier : revenue chez l'enfant, la page peut se recharger pour une mise à jour
+          mode.value = 'enfant'
+        },
+      }
+    },
   })
 }
 
-/** B4 : non contournable silencieusement, mais jamais bloquant, un parent doit pouvoir sortir quand même. */
+function relireLeDepot() {
+  location.reload()
+}
+
+/** B4 : non contournable silencieusement, mais jamais bloquant, un parent doit pouvoir sortir quand même.
+ *  Une base non lue ne peut pas être sauvegardée : le fichier ne contiendrait pas ses mots. */
 function surFermerEspaceParents() {
-  if (configuration.value?.reglages.modifieDepuisSauvegarde) {
+  if (configuration.value?.reglages.modifieDepuisSauvegarde && !depotIllisible.value) {
     rappelSauvegardeVisible.value = true
   } else {
     mode.value = 'enfant'
@@ -769,25 +1023,31 @@ function surRappelPlusTard() {
   mode.value = 'enfant'
 }
 
-async function surRappelSauvegarder(configurationSauvegardee: Configuration) {
-  configuration.value = configurationSauvegardee
+function surRappelSauvegarder(sauvegardee: Configuration) {
   rappelSauvegardeVisible.value = false
   mode.value = 'enfant'
-  await ecrireAuDepot('drapeau de sauvegarde', () => enregistrerConfiguration(configurationSauvegardee))
+  return surSauvegarder(sauvegardee)
 }
 
 /** P10 : le parent a confirmé deux fois. La tablette repart de la graine, comme au premier
  *  jour, y compris pour les photos et les voix. */
-async function surToutEffacer() {
-  await ecrireAuDepot('effacement complet', async () => {
-    await effacerToutLeDepot()
-    configuration.value = await chargerConfiguration(CONFIGURATION_DEMO)
-    idContexteChoisi.value = null
-    idPageChoisie.value = null
-    // on reste dans l'espace parents : le geste suivant est presque toujours « restaurer ma
-    // sauvegarde », et refermer obligeait à refaire l'appui long puis l'addition, au moment
-    // le plus angoissant du parcours
-    journalDuJour.value = []
+function surToutEffacer() {
+  return jouer({
+    quoi: 'effacement complet',
+    affichageApresCoup: true,
+    remplacement: true,
+    suite: () => ({
+      configuration: graineDe(langue.value),
+      ecrire: () => reinitialiserLeDepot(graineDe(langue.value)),
+      surAffichage: () => {
+        idContexteChoisi.value = null
+        idPageChoisie.value = null
+        // on reste dans l'espace parents : le geste suivant est presque toujours « restaurer ma
+        // sauvegarde », et refermer obligeait à refaire l'appui long puis l'addition, au moment
+        // le plus angoissant du parcours
+        journalDuJour.value = []
+      },
+    }),
   })
 }
 
@@ -798,36 +1058,66 @@ async function surToutEffacer() {
  */
 const nouveautes = ref<string[]>([])
 
-onMounted(async () => {
-  const chargee = await chargerConfiguration(CONFIGURATION_DEMO)
-  const livraison = livrerLesNouveautes(chargee, CONFIGURATION_DEMO)
-  nouveautes.value = livraison.ajoutes
-  configuration.value = livraison.configuration
-  // la mémoire des livraisons ne vaut que si elle survit au rechargement, sinon tout
-  // recommencerait à chaque lancement
-  if (livraison.configuration !== chargee) {
-    await ecrireAuDepot('mise à jour du vocabulaire livré', () =>
-      enregistrerConfiguration(livraison.configuration),
-    )
+/** Une base qui ne répond pas du tout ne doit pas laisser l'écran vide : après le délai, la démo s'affiche. */
+async function lireAuDemarrage(): Promise<Lecture> {
+  try {
+    return await avantLeDelai(chargerConfiguration(graineDe(langue.value)))
+  } catch (cause) {
+    if (!(cause instanceof DepotSansReponse)) throw cause
+    declarerLeDepotSansReponse()
+    return { etat: 'illisible', cause }
   }
-  // Balayage des blobs qu'aucun mot ne réclame plus. Une suppression dont l'effacement a
-  // échoué, ou un onglet fermé avant la fin d'une session parents, en laissait pour
-  // toujours : ici il n'y a aucune annulation en attente, tout orphelin est un vrai déchet.
+}
+
+onMounted(async () => {
+  const lecture = await lireAuDemarrage()
+  if (lecture.etat === 'illisible') {
+    // l'enfant garde sa voix avec la démo, mais rien ne s'écrit ni ne se purge : la base de la
+    // famille est peut-être intacte, et la démo posée dessus l'effacerait
+    depotIllisible.value = true
+    configuration.value = graineDeSecours(controleeAuDemarrage)
+  } else {
+    const chargee = lecture.configuration
+    const livraison = livrerLesNouveautes(chargee, graineDe(langueDesMotsDe(chargee)))
+    nouveautes.value = livraison.ajoutes
+    configuration.value = livraison.configuration
+    // la mémoire des livraisons ne vaut que si elle survit au rechargement, sinon tout
+    // recommencerait à chaque lancement
+    if (livraison.configuration !== chargee) {
+      await jouer({ quoi: 'mise à jour du vocabulaire livré', suite: () => ({ configuration: livraison.configuration }) })
+    }
+    // Balayage des blobs qu'aucun mot ne réclame plus. Une suppression dont l'effacement a
+    // échoué, ou un onglet fermé avant la fin d'une session parents, en laissait pour
+    // toujours : ici il n'y a aucune annulation en attente, tout orphelin est un vrai déchet.
+    void purgerLesOrphelins()
+    // « effacée à minuit » est la condition que la mère a posée en demandant ce journal. Une
+    // tablette éteinte à minuit ne peut pas s'y réveiller : la purge se fait au démarrage.
+    void purgerLeJournal().then(() => rafraichirLeJournal())
+  }
+  reprendreOuLEnfantEnEtait()
   lecteur.reglerVolume(volumeDe(configuration.value.reglages.volume))
-  const perso = identifiantsPersonnalises(configuration.value)
-  void purgerRessourcesOrphelines(perso.images, perso.sons)
-  // « effacée à minuit » est la condition que la mère a posée en demandant ce journal. Une
-  // tablette éteinte à minuit ne peut pas s'y réveiller : la purge se fait au démarrage.
-  void purgerLeJournal().then(() => rafraichirLeJournal())
   // ne jamais attendre cette promesse ici : la grille de l'enfant ne doit rien perdre de sa réactivité
   demanderStockagePersistant().then((accorde) => {
     stockagePersistant.value = accorde
   })
   void garderEcranAllume()
   document.addEventListener('visibilitychange', reprendreVerrouEcran)
+  document.addEventListener('visibilitychange', relireLeDepotAuReveil)
+  document.addEventListener('visibilitychange', chercherAuReveil)
+  // en capture : chaque toucher compte, quel que soit le composant qui le traite
+  for (const geste of GESTES) document.addEventListener(geste, noterUnGeste, true)
+  attendreLeRepos()
+  minuterieHoraire = window.setInterval(chaqueHeure, UNE_HEURE_MS)
 })
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', reprendreVerrouEcran)
+  document.removeEventListener('visibilitychange', relireLeDepotAuReveil)
+  document.removeEventListener('visibilitychange', chercherAuReveil)
+  for (const geste of GESTES) document.removeEventListener(geste, noterUnGeste, true)
+  window.clearTimeout(minuterieSansGeste)
+  window.clearTimeout(minuterieEcranDelaisse)
+  window.clearTimeout(minuterieRemplacement)
+  if (minuterieHoraire !== null) window.clearInterval(minuterieHoraire)
   void verrouEcran?.release()
   oublierLeRetour()
   oublierGlissade()
@@ -844,6 +1134,9 @@ onUnmounted(() => {
       :nouveautes="nouveautes"
       :journal="journalDuJour"
       :erreur-enregistrement="erreurEnregistrement"
+      :depot-illisible="depotIllisible"
+      :inert="remplacementsEnCours > 0 ? '' : undefined"
+      @relire-le-depot="relireLeDepot"
       @regler-retour-automatique="surReglerRetourAutomatique"
       @basculer="surBasculer"
       @modifier="surModifier"
@@ -867,10 +1160,19 @@ onUnmounted(() => {
       @regler-animations="(actif: boolean) => surReglerReglages({ animations: actif })"
       @regler-enchainement="(actif: boolean) => surReglerReglages({ enchainement: actif })"
       @regler-corps-a-toucher="(actif: boolean) => surReglerReglages({ corpsAToucher: actif })"
+      @regler-langue="(choisie: Langue) => jouerSimple('langue', (depart) => changerDeLangue(depart, choisie))"
       @changer-forme="surChangerForme"
       @tout-effacer="surToutEffacer"
       @fermer="surFermerEspaceParents"
     />
+    <!-- Hors de la zone inerte : c'est ce que le parent lit pendant qu'il ne peut plus rien toucher. -->
+    <p v-if="remplacementsEnCours > 0" class="remplacement-en-cours" role="status" data-remplacement-en-cours>
+      <template v-if="!remplacementTropLong">{{ t("Enregistrement en cours. Ne fermez pas l'application.") }}</template>
+      <template v-else>
+        {{ t("La tablette ne répond plus. Vous pouvez recharger : tout sera en place, ou rien n'aura changé.") }}
+        <button type="button" data-recharger-bloque @click="recharger">{{ t('Recharger') }}</button>
+      </template>
+    </p>
     <RappelSauvegarde
       v-if="rappelSauvegardeVisible"
       :configuration="configuration"
@@ -889,7 +1191,7 @@ onUnmounted(() => {
     <!-- L'appui long est le geste d'entrée des parents, et il n'y a rien à copier sur cet
          écran : le menu du navigateur n'y a rien à faire. Il reste disponible dans l'espace
          parents, où un parent colle parfois un texte. -->
-    <main class="ecran" data-ecran @contextmenu.prevent>
+    <main class="ecran" :lang="langueDesMots" data-ecran @contextmenu.prevent>
       <!-- L'effet karaoké : le mot se remplit d'encre pendant que la tablette le dit. Comme
            le halo de la case, il répond au geste de l'enfant et lie ce qu'il entend à ce
            qu'il voit écrit. Il suit le même réglage, et s'éteint avec lui. -->
@@ -907,7 +1209,7 @@ onUnmounted(() => {
             class="mots-poses"
             data-mots-poses
             :disabled="phrase.length === 0"
-            aria-label="Relire toute la phrase"
+            :aria-label="t('Relire toute la phrase')"
             @click="direLaPhrase"
           >
             <span v-for="(motPose, rang) in phrase" :key="rang" class="mot-pose" data-mot-pose>
@@ -922,7 +1224,7 @@ onUnmounted(() => {
               type="button"
               data-retirer-mot
               :disabled="phrase.length === 0"
-              aria-label="Retirer le dernier mot"
+              :aria-label="t('Retirer le dernier mot')"
               @click="retirerLeDernier"
             >
               ←
@@ -931,7 +1233,7 @@ onUnmounted(() => {
               type="button"
               data-vider-phrase
               :disabled="phrase.length === 0"
-              aria-label="Effacer toute la phrase"
+              :aria-label="t('Effacer toute la phrase')"
               @click="viderLaPhrase"
             >
               ✕
@@ -1029,6 +1331,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.remplacement-en-cours {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 400;
+  margin: 0;
+  padding: 12px 16px;
+  background: #1a3d6d;
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 600;
+  text-align: center;
+}
+
 .ecran {
   position: relative;
   height: 100%;

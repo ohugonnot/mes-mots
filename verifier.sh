@@ -72,6 +72,12 @@ fi
 titre "Hors ligne (EG-01)"
 node ./verifier-hors-ligne.mjs || echec=1
 
+# Dix minutes : seulement avant une mise en ligne. Elle recompile l'application elle-même.
+if [ -z "$mode" ]; then
+  titre "Recette hors ligne, Chromium et WebKit"
+  npm run -s recette || echec=1
+fi
+
 # Les mutations coûtent des minutes et ne bougent qu'avec le code. `--rapide` les saute,
 # pour la boucle de travail ; la porte complète reste la règle en fin de lot.
 if [ "$mode" = "--rapide" ]; then

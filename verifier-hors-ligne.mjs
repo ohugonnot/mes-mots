@@ -21,28 +21,31 @@ const navigateur = await chromium.launch()
 const page = await navigateur.newPage({ viewport: { width: 800, height: 1280 } })
 // sonde d'observation des sons, injectée par le test : l'application n'expose rien
 await page.addInitScript(() => {
-  const Origine = window.Audio
+  const jouer = HTMLMediaElement.prototype.play
   window.__sonsJoues = []
-  window.Audio = function (src) {
-    window.__sonsJoues.push(src)
-    return new Origine(src)
+  HTMLMediaElement.prototype.play = function () {
+    window.__sonsJoues.push(this.src)
+    return jouer.call(this)
   }
 })
 let echec = null
 
 try {
   await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' })
-  await page.waitForFunction(
-    async () => {
+  // pas `waitForFunction` : il prend la promesse elle-même pour un « oui » et n'attendrait rien
+  const limite = Date.now() + 20_000
+  let enReserve = false
+  while (!enReserve && Date.now() < limite) {
+    enReserve = await page.evaluate(async () => {
       if (!navigator.serviceWorker.controller) return false
       for (const nom of await caches.keys()) {
-        if (await (await caches.open(nom)).match('/sons/boire.mp3')) return true
+        if (await (await caches.open(nom)).match('/sons/boire.mp3', { ignoreSearch: true })) return true
       }
       return false
-    },
-    undefined,
-    { timeout: 20000 },
-  )
+    })
+    if (!enReserve) await attendre(200)
+  }
+  if (!enReserve) throw new Error("l'application ne s'est pas mise en réserve en 20 s")
 
   process.kill(-serveur.pid)
   await attendre(1500)

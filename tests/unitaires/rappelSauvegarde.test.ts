@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import RappelSauvegarde from '../../src/composants/RappelSauvegarde.vue'
 import { CONFIGURATION_DEMO } from '../../src/domaine/plancheDemo'
-import { toutesLesPlanches, type Configuration } from '../../src/domaine/planche'
+import { toutesLesPlanches } from '../../src/domaine/planche'
 
 describe('RappelSauvegarde', () => {
   afterEach(() => {
@@ -25,17 +25,33 @@ describe('RappelSauvegarde', () => {
     expect(ecran.emitted('sauvegarder')).toBeUndefined()
   })
 
-  it('Enregistrer une sauvegarde émet sauvegarder avec le drapeau redescendu à false', async () => {
+  it('un fichier partiel se dit et n émet rien : le rappel doit revenir', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
+    const ecran = mount(RappelSauvegarde, { props: { configuration: CONFIGURATION_DEMO } })
+
+    await ecran.get('[data-sauvegarder-rappel]').trigger('click')
+    await flushPromises()
+
+    expect(ecran.find('[data-rappel-partielle]').exists()).toBe(true)
+    expect(ecran.emitted('sauvegarder')).toBeUndefined()
+  })
+
+  it('Enregistrer une sauvegarde émet la configuration mise dans le fichier', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(2) })),
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => (url.includes('/sons/') ? 'audio/mpeg' : 'image/svg+xml') },
+        arrayBuffer: async () => new ArrayBuffer(2),
+      })),
     )
     const ecran = mount(RappelSauvegarde, { props: { configuration: CONFIGURATION_DEMO } })
 
     await ecran.get('[data-sauvegarder-rappel]').trigger('click')
     await flushPromises()
 
-    const emise = ecran.emitted('sauvegarder')![0]![0] as Configuration
-    expect(emise.reglages.modifieDepuisSauvegarde).toBe(false)
+    expect(ecran.emitted('sauvegarder')![0]![0]).toEqual(CONFIGURATION_DEMO)
   })
 })

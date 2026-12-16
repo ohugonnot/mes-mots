@@ -70,15 +70,14 @@ describe('SauvegardeParents', () => {
     expect(ecran.get('[data-cr-sons]').text()).toContain('1')
   })
 
-  it('émet sauvegarder avec le drapeau modifieDepuisSauvegarde redescendu à false', async () => {
+  it('émet la configuration mise dans le fichier', async () => {
     stubFetchReussi()
     const ecran = mount(SauvegardeParents, { props: { configuration: CONFIGURATION_TEST } })
 
     await ecran.get('[data-sauvegarder]').trigger('click')
     await flushPromises()
 
-    const emise = ecran.emitted('sauvegarder')![0]![0] as Configuration
-    expect(emise.reglages.modifieDepuisSauvegarde).toBe(false)
+    expect(ecran.emitted('sauvegarder')![0]![0]).toEqual(CONFIGURATION_TEST)
   })
 
   it('signale une ressource manquante sans empêcher la sauvegarde du reste', async () => {
@@ -94,6 +93,6 @@ describe('SauvegardeParents', () => {
     await flushPromises()
 
     expect(ecran.get('[data-ressources-manquantes]').text()).toContain('1')
-    expect(ecran.emitted('sauvegarder')).toHaveLength(1)
+    expect(ecran.emitted('sauvegarder'), 'un fichier partiel éteint le rappel').toBeUndefined()
   })
 })

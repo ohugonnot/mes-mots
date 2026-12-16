@@ -1,0 +1,52 @@
+name: tests et démo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  porte:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # --ignore-scripts : l'installation se bloque sinon sur les scripts post-installation
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npx vitest run
+      - run: npx playwright install --with-deps chromium
+      # serveur coupé, navigateur rouvert : tout doit s'afficher et parler, à la racine et sous /mes-mots/
+      - run: npm run recette -- a-hors-ligne --project=chromium
+      # GitHub Pages sert le projet sous /mes-mots/ : sans ce préfixe, la page reste blanche.
+      - run: BASE_PUBLIQUE=/mes-mots/ npm run build
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  publier:
+    needs: porte
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # Une seule démo en ligne à la fois, et la dernière gagne.
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - id: deploiement
+        uses: actions/deploy-pages@v4

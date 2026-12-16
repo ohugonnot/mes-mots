@@ -1,13 +1,33 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { openDBFactice, type EtatBaseFactice } from './idbFactice'
 import App from '../../src/App.vue'
+import VerrouParents from '../../src/composants/VerrouParents.vue'
+import EspaceParents from '../../src/composants/EspaceParents.vue'
+import { CONFIGURATION_DEMO } from '../../src/domaine/plancheDemo'
 import { AudioFactice } from './audioFactice'
+
+/** Une vraie base à chaque test : l'écran lit et écrit comme sur la tablette, par le même chemin. */
+const etatBase = vi.hoisted(() => ({ version: 0, stores: new Map<string, Map<string, unknown>>(), panne: false })) as EtatBaseFactice
+vi.mock('idb', () => ({ openDB: openDBFactice(etatBase) }))
+beforeEach(() => {
+  etatBase.version = 0
+  etatBase.stores = new Map()
+  etatBase.panne = false
+  etatBase.panneSur = undefined
+})
+/** Un écran resté monté garde ses écouteurs sur `document` et réagirait aux tests suivants. */
+const montes: VueWrapper[] = []
+afterEach(() => {
+  for (const ecran of montes.splice(0)) ecran.unmount()
+})
 
 const demanderVerrou = vi.fn()
 
 /** L'écran attend sa planche du dépôt : monter ne suffit plus, il faut l'attendre. */
 async function monter(): Promise<VueWrapper> {
   const ecran = mount(App)
+  montes.push(ecran)
   await vi.waitFor(() => expect(ecran.find('[data-case]').exists()).toBe(true))
   return ecran
 }
@@ -42,7 +62,7 @@ describe('écran de communication', () => {
     await appuyer(ecran, 'boire')
     await appuyer(ecran, 'oui')
 
-    expect(AudioFactice.creees.map((a) => a.src)).toEqual([
+    expect(AudioFactice.lectures).toEqual([
       '/sons/maman.mp3',
       '/sons/boire.mp3',
       '/sons/oui.mp3',
@@ -55,7 +75,7 @@ describe('écran de communication', () => {
     await appuyer(ecran, 'oui')
     await appuyer(ecran, 'oui')
 
-    expect(AudioFactice.creees).toHaveLength(1)
+    expect(AudioFactice.lectures).toHaveLength(1)
   })
 
   it('demande le verrou d écran au démarrage', async () => {
@@ -135,6 +155,27 @@ describe('mise à jour de la version', () => {
     await ecran.vm.$nextTick()
 
     expect(recharger).not.toHaveBeenCalled()
+  })
+
+  it('une restauration refusée laisse le parent chez les parents, et la page ne se recharge pas', async () => {
+    // Revenue chez l'enfant avant que la restauration soit écrite, la tablette est au repos :
+    // la mise à jour prête recharge la page et emporte la restauration en cours.
+    const bus = armerLeServiceWorker()
+    const ecran = await monter()
+    ecran.findComponent(VerrouParents).vm.$emit('ouvrir')
+    await vi.waitFor(() => expect(ecran.find('[data-espace-parents]').exists()).toBe(true))
+    bus.dispatchEvent(new Event('controllerchange'))
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    etatBase.panneSur = (magasin, operation) =>
+      magasin === 'config' && operation === 'put'
+        ? Object.assign(new Error('plein'), { name: 'QuotaExceededError' })
+        : undefined
+
+    ecran.findComponent(EspaceParents).vm.$emit('restaurerSauvegarde', CONFIGURATION_DEMO, new Map())
+
+    await vi.waitFor(() => expect(ecran.find('[data-erreur-enregistrement]').exists(), 'le refus n est pas dit au parent').toBe(true))
+    expect(recharger, 'la page s est rechargée pendant une restauration').not.toHaveBeenCalled()
+    etatBase.panneSur = undefined
   })
 
   it('ne prend pas la premiere installation pour une mise à jour', async () => {

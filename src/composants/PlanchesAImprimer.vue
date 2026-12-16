@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../textes'
 import { computed } from 'vue'
 import VignetteCase from './VignetteCase.vue'
 import { caseParIdentifiant, type Configuration, type Planche } from '../domaine/planche'
@@ -23,10 +24,10 @@ const planches = computed(() =>
     ...props.configuration.contextes.flatMap((contexte) =>
       contexte.pages.map((page, rang) => ({
         planche: page,
-        titre: contexte.pages.length > 1 ? `${contexte.name} — page ${rang + 1}` : contexte.name,
+        titre: contexte.pages.length > 1 ? t('{0} — page {1}', contexte.name, rang + 1) : contexte.name,
       })),
     ),
-    { planche: props.configuration.barre, titre: 'Mots essentiels' },
+    { planche: props.configuration.barre, titre: t('Mots essentiels') },
   ].filter(({ planche }) => planche.buttons.some((contenu) => !contenu.hidden)),
 )
 

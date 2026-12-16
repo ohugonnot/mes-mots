@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DUREE_APPUI_CLAVIER_MS } from '../domaine/protectionAppui'
 import { computed, ref } from 'vue'
 import { caseParIdentifiant, type CaseCommunication, type Planche } from '../domaine/planche'
 import { COTES, IMAGE_DU_COTE, regionsDe, type CoteSilhouette } from '../domaine/silhouette'
@@ -55,6 +56,18 @@ function terminerAppui(cle: string, id: string) {
   enfoncee.value = null
   emit('appuiSurCase', id, debutAppuiMs.value, performance.now())
 }
+
+/** `detail` vaut 0 sans doigt ni souris : ceux-là ont déjà parlé par `pointerup`. */
+function surClic(evenement: MouseEvent, id: string) {
+  if (evenement.detail !== 0) return
+  const maintenant = performance.now()
+  emit('appuiSurCase', id, maintenant - DUREE_APPUI_CLAVIER_MS, maintenant)
+}
+
+/** Entrée maintenue répète le clic : le mot se couperait lui-même plusieurs fois par seconde. */
+function sansRepetition(evenement: KeyboardEvent) {
+  if (evenement.repeat) evenement.preventDefault()
+}
 </script>
 
 <template>
@@ -83,6 +96,8 @@ function terminerAppui(cle: string, id: string) {
         @pointerdown="commencerAppui($event, zone.cle)"
         @pointerup="terminerAppui(zone.cle, zone.contenu.id)"
         @pointercancel="enfoncee = null"
+        @click="surClic($event, zone.contenu.id)"
+        @keydown.enter="sansRepetition"
       ></button>
     </figure>
   </div>

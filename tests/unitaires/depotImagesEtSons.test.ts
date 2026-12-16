@@ -1,13 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { openDBFactice } from './idbFactice'
+import { openDBFactice, type EtatBaseFactice } from './idbFactice'
 
 /**
  * Photos et sons ajoutés par la famille (P4, P8). Vit à part de depot.test.ts pour la même
  * raison que depotConnexion.test.ts : il faut remplacer `idb` en entier.
  */
-const etatBase = vi.hoisted(() => ({ version: 0, stores: new Map<string, Map<string, unknown>>(), panne: false }))
+const etatBase = vi.hoisted(() => ({ version: 0, stores: new Map<string, Map<string, unknown>>(), panne: false })) as EtatBaseFactice
 
 vi.mock('idb', () => ({ openDB: openDBFactice(etatBase) }))
+
+async function depotLu() {
+  const depot = await import('../../src/domaine/depot')
+  const { CONFIGURATION_DEMO } = await import('../../src/domaine/plancheDemo')
+  await depot.chargerConfiguration(CONFIGURATION_DEMO)
+  return { ...depot, CONFIGURATION_DEMO }
+}
 
 describe('images et sons ajoutés par la famille', () => {
   beforeEach(() => {
@@ -18,13 +25,12 @@ describe('images et sons ajoutés par la famille', () => {
   })
 
   it('enregistre puis relit une image par identifiant de case', async () => {
-    const { enregistrerImage, lireImage } = await import('../../src/domaine/depot')
+    const { enregistrer, lireImage, CONFIGURATION_DEMO } = await depotLu()
     const image = new Blob(['une photo'], { type: 'image/png' })
 
-    await enregistrerImage('maman', image)
-    const relue = await lireImage('maman')
+    await enregistrer({ configuration: CONFIGURATION_DEMO, images: { ecrire: new Map([['maman', image]]) } })
 
-    expect(relue).toBe(image)
+    expect(await lireImage('maman')).toBe(image)
   })
 
   it('rend undefined pour une image jamais enregistrée', async () => {
@@ -34,21 +40,21 @@ describe('images et sons ajoutés par la famille', () => {
   })
 
   it('efface une image enregistrée', async () => {
-    const { enregistrerImage, effacerImage, lireImage } = await import('../../src/domaine/depot')
+    const { enregistrer, lireImage, CONFIGURATION_DEMO } = await depotLu()
+    await enregistrer({ configuration: CONFIGURATION_DEMO, images: { ecrire: new Map([['papa', new Blob(['a'])]]) } })
 
-    await enregistrerImage('papa', new Blob(['photo de papa']))
-    await effacerImage('papa')
+    await enregistrer({ configuration: CONFIGURATION_DEMO, images: { effacer: ['papa'] } })
 
     expect(await lireImage('papa')).toBeUndefined()
   })
 
   it('enregistre puis relit un son par identifiant de case', async () => {
-    const { enregistrerSon, lireSon } = await import('../../src/domaine/depot')
+    const { enregistrer, lireSon, CONFIGURATION_DEMO } = await depotLu()
     const son = new Blob(['un son'], { type: 'audio/webm' })
 
-    await enregistrerSon('boire', son)
+    await enregistrer({ configuration: CONFIGURATION_DEMO, sons: { ecrire: new Map([['manger', son]]) } })
 
-    expect(await lireSon('boire')).toBe(son)
+    expect(await lireSon('manger')).toBe(son)
   })
 
   it('rend undefined pour un son jamais enregistré', async () => {
@@ -58,21 +64,24 @@ describe('images et sons ajoutés par la famille', () => {
   })
 
   it('efface un son enregistré', async () => {
-    const { enregistrerSon, effacerSon, lireSon } = await import('../../src/domaine/depot')
+    const { enregistrer, lireSon, CONFIGURATION_DEMO } = await depotLu()
+    await enregistrer({ configuration: CONFIGURATION_DEMO, sons: { ecrire: new Map([['manger', new Blob(['a'])]]) } })
 
-    await enregistrerSon('manger', new Blob(['son de manger']))
-    await effacerSon('manger')
+    await enregistrer({ configuration: CONFIGURATION_DEMO, sons: { effacer: ['manger'] } })
 
     expect(await lireSon('manger')).toBeUndefined()
   })
 
   it('image et son du même identifiant de case vivent dans deux magasins distincts', async () => {
-    const { enregistrerImage, enregistrerSon, lireImage, lireSon } = await import('../../src/domaine/depot')
+    const { enregistrer, lireImage, lireSon, CONFIGURATION_DEMO } = await depotLu()
     const image = new Blob(['photo doudou'])
     const son = new Blob(['son doudou'])
 
-    await enregistrerImage('doudou', image)
-    await enregistrerSon('doudou', son)
+    await enregistrer({
+      configuration: CONFIGURATION_DEMO,
+      images: { ecrire: new Map([['doudou', image]]) },
+      sons: { ecrire: new Map([['doudou', son]]) },
+    })
 
     expect(await lireImage('doudou')).toBe(image)
     expect(await lireSon('doudou')).toBe(son)
@@ -80,26 +89,31 @@ describe('images et sons ajoutés par la famille', () => {
 
   it("un dépôt indisponible prive l enfant de sa photo sans faire planter l'écran", async () => {
     etatBase.panne = true
-    const { lireImage, effacerImage } = await import('../../src/domaine/depot')
+    const { lireImage } = await import('../../src/domaine/depot')
     const trace = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
     expect(await lireImage('maman')).toBeUndefined()
-    await expect(effacerImage('maman')).resolves.toBeUndefined()
-    expect(trace).toHaveBeenCalledTimes(2)
+    expect(trace).toHaveBeenCalledTimes(1)
   })
 
   it("refuse d'affirmer qu'une photo est gardée quand le dépôt la rejette", async () => {
     // La lecture reste tolérante, l'écriture non : elle avalait son erreur, et le parent
     // repartait en croyant la voix de son enfant enregistrée alors qu'elle n'existait pas.
+    const { enregistrer, CONFIGURATION_DEMO } = await depotLu()
     etatBase.panne = true
-    const { enregistrerImage, enregistrerSon } = await import('../../src/domaine/depot')
+    // la connexion gardée ne s'oublie qu'à la coupure : on la fait tomber comme le navigateur
+    etatBase.rappels!.terminated!()
 
-    await expect(enregistrerImage('maman', new Blob(['photo']))).rejects.toThrow()
-    await expect(enregistrerSon('maman', new Blob(['voix']))).rejects.toThrow()
+    await expect(
+      enregistrer({ configuration: CONFIGURATION_DEMO, images: { ecrire: new Map([['maman', new Blob(['photo'])]]) } }),
+    ).rejects.toThrow()
+    await expect(
+      enregistrer({ configuration: CONFIGURATION_DEMO, sons: { ecrire: new Map([['maman', new Blob(['voix'])]]) } }),
+    ).rejects.toThrow()
   })
 })
 
-describe('purgerRessourcesOrphelines, le seul rempart contre l accumulation après restauration', () => {
+describe('purgerLesOrphelins, le seul rempart contre l accumulation après restauration', () => {
   // même remise à neuf que la section du dessus : sans elle, la panne simulée par un test
   // précédent rendait la purge muette, et zéro effacé se lisait comme un échec de la purge
   beforeEach(() => {
@@ -109,15 +123,19 @@ describe('purgerRessourcesOrphelines, le seul rempart contre l accumulation apr�
     etatBase.panne = false
   })
 
-  it('efface ce que personne ne garde et compte ce qu il efface, magasin par magasin', async () => {
-    const { enregistrerImage, enregistrerSon, lireImage, lireSon, purgerRessourcesOrphelines } =
-      await import('../../src/domaine/depot')
-    await enregistrerImage('maman', new Blob(['a']))
-    await enregistrerImage('papa', new Blob(['b']))
-    await enregistrerSon('maman', new Blob(['c']))
-    await enregistrerSon('loki', new Blob(['d']))
+  it('efface ce que la configuration enregistrée ne garde pas et compte ce qu il efface', async () => {
+    const { enregistrer, lireImage, lireSon, purgerLesOrphelins, CONFIGURATION_DEMO } = await depotLu()
+    const famille = structuredClone(CONFIGURATION_DEMO)
+    const boutons = famille.contextes[0]!.pages[0]!.buttons
+    boutons.find((b) => b.id === 'maman')!.image_id = 'perso/maman'
+    boutons.find((b) => b.id === 'loki')!.sound_id = 'perso/loki'
+    await enregistrer({
+      configuration: famille,
+      images: { ecrire: new Map([['maman', new Blob(['a'])], ['papa', new Blob(['b'])]]) },
+      sons: { ecrire: new Map([['maman', new Blob(['c'])], ['loki', new Blob(['d'])]]) },
+    })
 
-    const effaces = await purgerRessourcesOrphelines(['maman'], ['loki'])
+    const effaces = await purgerLesOrphelins()
 
     expect(effaces).toBe(2)
     expect(await lireImage('maman')).toBeDefined()

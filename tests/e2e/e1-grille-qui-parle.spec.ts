@@ -39,20 +39,15 @@ declare global {
  */
 async function observerLesSons(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const Origine = window.Audio
+    const jouer = HTMLMediaElement.prototype.play
     const journal: SonJoue[] = []
     Object.defineProperty(window, '__sonsJoues', { value: journal })
-    Object.defineProperty(window, 'Audio', {
-      value: function (src?: string) {
-        const audio = new Origine(src)
-        const son: SonJoue = { src: src ?? '', demande: performance.now() }
-        journal.push(son)
-        audio.addEventListener('playing', () => {
-          son.joue = performance.now()
-        })
-        return audio
-      },
-    })
+    HTMLMediaElement.prototype.play = function () {
+      const son: SonJoue = { src: this.getAttribute('src') ?? '', demande: performance.now() }
+      journal.push(son)
+      this.addEventListener('playing', () => (journal.at(-1)!.joue ??= performance.now()), { once: true })
+      return jouer.call(this)
+    }
   })
 }
 
@@ -96,7 +91,7 @@ test.describe('E1 : la grille qui parle', () => {
   })
 
   test('@latence le son démarre en moins de 200 ms, hors tout premier appui', async ({ page }) => {
-    // Exigence C4, mesurée du `new Audio()` à l'évènement `playing`. Le premier appui
+    // Exigence C4, mesurée de l'appel à `play` à l'évènement `playing`. Le premier appui
     // d'une session paie le décodage : 224 ms relevés ici, contre 5 ms ensuite. La borne
     // porte donc sur le régime établi, et le premier appui a sa propre borne, plus large.
     // L'écart au 200 ms du backlog est inscrit en dette, il se règle par un préchargement.
@@ -441,4 +436,33 @@ test('aucune case ne passe sous la taille de cible recommandee, ni hors de l ecr
     expect(mesure.hors, `une case sort de l ecran en ${taille.nom}`).toBe(false)
     expect(mesure.deborde, `l ecran deborde en largeur en ${taille.nom}`).toBe(false)
   }
+})
+
+test('au clavier ou au contacteur, une case parle une fois, même sur une tablette réglée ferme', async ({ page }) => {
+  await observerLesSons(page)
+  await page.goto('/')
+  await page.locator('[data-case="boire"]').waitFor()
+  await page.evaluate(async () => {
+    const base = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mes-mots'); r.onsuccess = () => ok(r.result) })
+    await new Promise<void>((ok) => {
+      const t = base.transaction('config', 'readwrite'); const m = t.objectStore('config'); const l = m.get('configuration')
+      l.onsuccess = () => m.put({ ...l.result, reglages: { ...l.result.reglages, fermeteAppui: 'tres-assure' } }, 'configuration')
+      t.oncomplete = () => ok()
+    })
+    base.close()
+  })
+  await page.reload()
+  await page.locator('[data-case="boire"]').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-phrase-dite]')).toHaveText('Boire')
+  expect(await sonsJoues(page)).toHaveLength(1)
+})
+
+test('au doigt, une case ne parle qu une fois', async ({ page }) => {
+  await observerLesSons(page)
+  await page.goto('/')
+  await page.locator('[data-case="boire"]').click()
+  await expect(page.locator('[data-phrase-dite]')).toHaveText('Boire')
+  await page.waitForTimeout(500)
+  expect(await sonsJoues(page)).toHaveLength(1)
 })

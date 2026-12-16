@@ -26,7 +26,12 @@ describe('les ressources livrées ne se cherchent jamais à la racine du domaine
       readFileSync(chemin, 'utf8')
         .split('\n')
         .map((ligne, index) => ({ ligne, numero: index + 1 }))
-        .filter(({ ligne }) => /[`'"]\/(images|sons|polices)\//.test(ligne) || /[`'"]\/\$\{/.test(ligne))
+        .filter(
+          ({ ligne }) =>
+            /[`'"]\/(images|sons|polices)\//.test(ligne) ||
+            /[`'"]\/\$\{/.test(ligne) ||
+            /['"]\/['"]\s*\+/.test(ligne),
+        )
         .map(({ numero }) => `${chemin.slice(sources.length + 1)}:${numero}`),
     )
     expect(fautifs).toEqual([])

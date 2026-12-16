@@ -96,8 +96,8 @@ muter src/composants/CaseCommunication.vue \
   "flex: 0 0 70%;" \
   "C3 la photo garde les trois quarts de la case" e2e
 muter src/App.vue \
-  "  if (voix.genre === 'livre') return lecteur.jouer(urlLivree(\`sons/\${voix.idSon}.mp3\`), surFin)" \
-  "  if (false) return lecteur.jouer(urlLivree(\`sons/\${voix.idSon}.mp3\`), surFin)" \
+  "  if (voix.genre === 'livre') return lecteur.jouer(" \
+  "  if (voix.genre === 'livre') return void (" \
   "C4 lecture du son au toucher"
 muter src/composants/CaseCommunication.vue \
   ':class="{ enfoncee, parle: props.parle }"' \
@@ -147,8 +147,8 @@ muter src/App.vue \
   "R2 temps mort propre à chaque case"
 muter src/domaine/lecteurAudio.ts \
   "    this.arreter()
-    const audio" \
-  "    const audio" \
+    this.lancer(source," \
+  "    this.lancer(source," \
   "R3 interruption de la phrase en cours"
 muter src/domaine/plancheDemo.ts \
   "ext_mesmots_enchaine: 'Loki', hidden: true" \
@@ -207,8 +207,8 @@ muter src/App.vue \
 
 # Lot 2 : persistance
 muter src/domaine/depot.ts \
-  "    if (enregistree) return reprendre(enregistree)" \
-  "    if (enregistree) return graine" \
+  "    return reprendre(enregistree)" \
+  "    return graine" \
   "T1 la planche vient du dépôt et non du code" e2e
 muter src/domaine/depot.ts \
   "await navigator.storage?.persist?.()" \
@@ -257,7 +257,7 @@ muter src/composants/EspaceParents.vue \
   opacity: 0.45;" \
   "P5 l'état masqué reste lisible pour le parent" e2e
 muter src/composants/EspaceParents.vue \
-  "if (props.stockagePersistant === true) return 'Le système garde vos réglages.'" \
+  "if (props.stockagePersistant === true) return t('Le système garde vos réglages.')" \
   "if (props.stockagePersistant === true) return ''" \
   "D11 le verdict du stockage persistant s'affiche"
 
@@ -279,8 +279,8 @@ muter src/domaine/planche.ts \
   "buttons: planche.buttons.map((c) => (c.id === idCase ? { ...c, ...champs, hidden: true } : c))," \
   "P7 modifierCase ne touche jamais sound_id ni hidden"
 muter src/composants/EditeurCase.vue \
-  "if (mot.length === 0) erreurLabel.value = 'Le mot écrit sur la case est obligatoire.'" \
-  "if (false) erreurLabel.value = 'Le mot écrit sur la case est obligatoire.'" \
+  "if (mot.length === 0) erreurLabel.value = t(" \
+  "if (false) erreurLabel.value = t(" \
   "P7 la validation du mot obligatoire"
 
 # Lot 2 : pages, pagination et glissement (T6, T7, T8)
@@ -384,7 +384,7 @@ muter src/composants/VerrouParents.vue \
   "" \
   "R-E4 l'addition change à chaque ouverture"
 muter src/domaine/depot.ts \
-  "    connexion = null
+  "    if (connexion === ouverture) connexion = null
     throw cause" \
   "    throw cause" \
   "R-E4 une ouverture ratée ne condamne pas la session"
@@ -403,7 +403,7 @@ muter src/domaine/planche.ts \
   "return { ...configuration, reglages: { ...configuration.reglages, modifieDepuisSauvegarde: false } }" \
   "B4 toute écriture lève le drapeau de modification"
 muter src/App.vue \
-  "if (configuration.value?.reglages.modifieDepuisSauvegarde) {" \
+  "if (configuration.value?.reglages.modifieDepuisSauvegarde && !depotIllisible.value) {" \
   "if (false) {" \
   "B4 le rappel de sauvegarde s'affiche à la sortie" e2e
 
@@ -424,8 +424,10 @@ muter src/composables/photoDeCase.ts \
   "undefined" \
   "l'URL d'objet de la photo personnalisée est bien libérée"
 muter src/App.vue \
-  "await restaurerRessourcesPersonnalisees(ressourcesPersonnalisees)" \
-  "void ressourcesPersonnalisees" \
+  "        images: { ecrire: medias.images },
+        sons: { ecrire: medias.sons },
+        remplacerLesMedias: true," \
+  "        remplacerLesMedias: true," \
   "la restauration réécrit les photos et sons personnalisés dans leurs magasins" e2e
 muter src/domaine/depot.ts \
   "      if (!db.objectStoreNames.contains('config')) db.createObjectStore('config')" \
@@ -449,14 +451,15 @@ muter src/domaine/image.ts \
 # deux reponses et non trois : retirer l image laisse le mot en grand, retirer la voix
 # laisse la tablette lire le texte. La regle gardee n existe plus, la mutation non plus.
 muter src/App.vue \
-  "  configuration.value = suivante
-  await ecrireAuDepot('suppression', () => enregistrerConfiguration(suivante))
-}" \
-  "  configuration.value = suivante
-  await effacerImage(idCase)
-  await effacerSon(idCase)
-  await ecrireAuDepot('suppression', () => enregistrerConfiguration(suivante))
-}" \
+  "  return jouerSimple('suppression', (depart) => supprimerCase(depart, idPlanche, idCase))" \
+  "  return jouer({
+    quoi: 'suppression',
+    suite: (depart) => ({
+      configuration: marquerModifiee(supprimerCase(depart, idPlanche, idCase)),
+      images: { effacer: [idCase] },
+      sons: { effacer: [idCase] },
+    }),
+  })" \
   "P4/P8 les blobs ne sont effacés qu une fois l annulation impossible, jamais avant" e2e
 muter src/composants/EspaceParents.vue \
   "              <VignetteCase :contenu=\"emplacement.contenu\" />" \
@@ -510,7 +513,7 @@ muter src/composants/EditeurCase.vue \
     false &&" \
   "P8 le texte reecrit sans la voix qui suit, l editeur previent le parent"
 muter src/domaine/taille.ts \
-  "  if (octets >= Go) return \`\${virgule(octets / Go)} Go\`" \
+  "  if (octets >= Go) return \`\${virgule(octets / Go)} G\${octet}\`" \
   "" \
   "une taille en gigas se dit en gigas, pas en mégas sans unité"
 muter src/composants/EspaceParents.vue \
@@ -562,13 +565,13 @@ muter src/composants/EspaceParents.vue \
   "    return emplacementLibre" \
   "une annulation ne promet pas une case dont l'identifiant a été repris"
 muter src/composants/EspaceParents.vue \
-  "const pluriel = (n: number, mot: string) => \`\${n} \${mot}\${n > 1 ? 's' : ''}\`" \
-  "const pluriel = (n: number, mot: string) => \`\${n} \${mot}s\`" \
+  "t(n > 1 ? \`\${mot}s\` : mot)" \
+  "t(\`\${mot}s\`)" \
   "le bloc d'état accorde ses pluriels"
 muter src/domaine/depot.ts \
-  "        await db.delete(magasin, cle)
-        effaces += 1" \
-  "        effaces += 1" \
+  "            await magasin.delete(cle)
+            effaces += 1" \
+  "            effaces += 1" \
   "la purge des orphelins efface vraiment"
 muter src/domaine/planche.ts \
   "  return mediasLivres.get(idCase)?.image_id" \
@@ -593,19 +596,14 @@ muter src/domaine/palette.ts \
   "D14 la graine tire ses couleurs de la palette, anneau compris"
 
 muter src/App.vue \
-  "        : \"Le dernier changement n'a pas pu être enregistré. Refaites-le. S'il échoue encore, redémarrez la tablette.\"" \
-  "        : ''" \
+  "  return t(\"Le dernier changement n'a pas pu être enregistré." \
+  "  return '' && t(\"Le dernier changement n'a pas pu être enregistré." \
   "D13 un enregistrement en échec le dit à l'écran" e2e
 
 muter src/domaine/depot.ts \
-  "  const db = await ouvrir()
-  await db.put(magasin, blob, idCase)" \
-  "  try {
-    const db = await ouvrir()
-    await db.put(magasin, blob, idCase)
-  } catch {
-    return
-  }" \
+  "        await abandonner(transaction, demandes)
+        throw cause" \
+  "        await abandonner(transaction, demandes)" \
   "M1 l'écriture d'une photo ou d'une voix n'avale pas son erreur"
 muter src/composants/EditeurCase.vue \
   "  if (!monte) {
@@ -643,8 +641,8 @@ muter src/domaine/archive.ts \
   "    return reference" \
   "R1 un média absent du fichier retombe sur celui livré, comme l'aperçu le promet"
 muter src/App.vue \
-  "  const perso = identifiantsPersonnalises(configuration.value)
-  void purgerRessourcesOrphelines(perso.images, perso.sons)" \
+  "    void purgerLesOrphelins()
+" \
   "" \
   "R2 les blobs orphelins sont balayés au démarrage" e2e
 
@@ -653,8 +651,8 @@ muter src/composants/EspaceParents.vue \
   "        v-if=\"false\"" \
   "P10 l'effacement complet demande confirmation avant d'effacer" e2e
 muter src/domaine/depot.ts \
-  "  await Promise.all([db.clear('config'), db.clear('images'), db.clear('sons'), db.clear('journal')])" \
-  "  await db.clear('config')" \
+  "['config', 'images', 'sons', 'journal'] as const" \
+  "['config'] as const" \
   "P10 l'effacement emporte aussi les photos et les voix" e2e
 
 muter src/composants/EditeurCase.vue \
@@ -699,9 +697,9 @@ muter src/domaine/reglages.ts \
 # Ancré sur la ligne du dessus : `jouerBlob` porte les deux mêmes lignes, et `muter` ne
 # remplace que la première occurrence, donc le motif nu mutait l'autre méthode.
 muter src/domaine/lecteurAudio.ts \
-  "    const audio = new Audio(source)
-    audio.volume = this.volume" \
-  "    const audio = new Audio(source)" \
+  "    audio.volume = this.volume
+    audio.src" \
+  "    audio.src" \
   "P9 le volume choisi s'applique a la lecture"
 muter src/domaine/depot.ts \
   "  const reglages = {
@@ -779,11 +777,6 @@ muter src/App.vue \
   phrase.value = []" \
   "  arreterLaRelecture()" \
   "N8 la croix vide la bande" e2e
-muter src/App.vue \
-  "  litLaPhrase.value = false
-  void jouerSon(contenu)" \
-  "  void jouerSon(contenu)" \
-  "N10 un mot demande pendant la relecture l interrompt" e2e
 muter src/domaine/archive.ts \
   "      ...REGLAGES_PAR_DEFAUT," \
   "" \
@@ -829,7 +822,7 @@ muter src/domaine/lecteurAudio.ts \
   "      void 0" \
   "V3 un nouveau mot coupe le texte en cours de lecture"
 muter src/domaine/lecteurAudio.ts \
-  "    phrase.onerror = finir" \
+  "    phrase.onerror = terminer" \
   "    phrase.onerror = null" \
   "V4 une voix absente éteint quand même la case"
 muter src/App.vue \
@@ -867,8 +860,8 @@ muter src/composants/ReglagesParents.vue \
   "  formeActuelle," \
   "F6 un autre reglage n'efface pas la forme en cours de choix"
 muter src/App.vue \
-  "  const suivante = marquerModifiee(changerFormeDeGrille(toRaw(configuration.value), forme))" \
-  "  const suivante = marquerModifiee(toRaw(configuration.value))" \
+  "  return jouerSimple('forme de la grille', (depart) => changerFormeDeGrille(depart, forme))" \
+  "  return jouerSimple('forme de la grille', (depart) => depart)" \
   "F5 la grille reecrite est bien celle qui part au depot" e2e
 
 muter src/domaine/planche.ts \
@@ -876,8 +869,8 @@ muter src/domaine/planche.ts \
   "          if (contenu) ramasses.push({ ...contenu, image_id: undefined, sound_id: undefined })" \
   "F7 un mot deplace emporte sa photo et sa voix"
 muter src/domaine/planche.ts \
-  "  const pages = pagesCreees === 1 ? 'une page nouvelle' : \`\${pagesCreees} pages nouvelles\`" \
-  "  const pages = 'une page nouvelle'" \
+  "pagesCreees === 1 ? t('une page nouvelle') : t('{0} pages nouvelles', pagesCreees)" \
+  "t('une page nouvelle')" \
   "F8 le nombre de pages annonce est celui qui sera cree"
 # Pas de motif sur le garde-fou `forme.lignes < 1` : le retirer fait boucler l'appel sans
 # fin, et vitest ne peut pas interrompre une boucle synchrone. Le banc resterait suspendu au
@@ -894,16 +887,22 @@ muter src/composants/ReglagesParents.vue \
 
 # Le redemarrage propose apres une mise a jour, 10 septembre
 muter src/App.vue \
-  "    nouvelleVersionPrete.value = true" \
-  "    nouvelleVersionPrete.value = false" \
+  "if (dejaControlee) nouvelleVersionPrete.value = true" \
+  "" \
   "M1 le redemarrage est propose des que la version prend la main"
 muter src/App.vue \
-  "if (navigator.serviceWorker?.controller) {" \
-  "if (navigator.serviceWorker) {" \
+  "let dejaControlee = controleeAuDemarrage" \
+  "let dejaControlee = true" \
   "M2 la premiere installation ne passe pas pour une mise a jour"
 muter src/composants/EspaceParents.vue \
-  "    if (props.nouvelleVersionPrete) return" \
-  "" \
+  "    if (props.nouvelleVersionPrete) {
+      etatMiseAJour.value = annonceVersionPrete()
+      return
+    }
+    etatMiseAJour.value =
+      enregistrement" \
+  "    etatMiseAJour.value =
+      enregistrement" \
   "M3 une version arrivee pendant la recherche n est pas annoncee deja a jour"
 
 # Le haut du corps remesure sur la planche « J'ai mal », 11 septembre
@@ -1006,8 +1005,8 @@ muter src/domaine/livraison.ts \
 # La sauvegarde faite depuis le rappel doit rendre la configuration marquée, sinon le rappel
 # revient au lancement suivant et la mère apprend à le refermer sans le lire.
 muter src/composants/RappelSauvegarde.vue \
-  "emit('sauvegarder', configurationSauvegardee)" \
-  "emit('sauvegarder', props.configuration)" \
+  "emit('sauvegarder', sauvegardee)" \
+  "emit('sauvegarder', structuredClone(JSON.parse(JSON.stringify(sauvegardee))))" \
   "D33 le rappel de sauvegarde ne revient pas apres avoir sauvegarde" e2e
 
 # journal.ts : le plus récent en haut, l'effacement à minuit, les deux conditions de la mère.
@@ -1020,8 +1019,8 @@ muter src/domaine/journal.ts \
   "unJour(entree.horodatage) === jour" \
   "D35 le journal efface ce qui n est pas du jour"
 muter src/domaine/journal.ts \
-  "if (heure === 0) return 'Vers minuit'" \
-  "if (heure === 24) return 'Vers minuit'" \
+  "if (heure === 0) return t('Vers minuit')" \
+  "if (heure === 24) return t('Vers minuit')" \
   "D36 minuit se dit au lieu de se chiffrer"
 
 # Le papier est le miroir de l'écran : un mot caché y laisse sa place vide, une planche sans
@@ -1115,6 +1114,262 @@ muter src/domaine/sauvegarde.ts \
   "  const reponse = await fetch(urlLivree(chemin))" \
   "  const reponse = await fetch(\`/\${chemin}\`)" \
   "D52 la sauvegarde ramasse les ressources sous l adresse de l application"
+
+# Le dépôt ne perd plus rien : une mutation par règle qui ferme une perte.
+muter src/domaine/depot.ts \
+  "if (versionConnue === null && !ecriture.remplacerLesMedias) throw new DepotNonLu()" \
+  "if (versionConnue === null) throw new DepotNonLu()" \
+  "L1 une restauration complète passe sur une base non lue"
+muter src/domaine/depot.ts \
+  "if (versionConnue !== null && enBase !== undefined && enBase !== versionConnue) {" \
+  "if (versionConnue !== null && enBase !== undefined && enBase > versionConnue) {" \
+  "L1 un numéro d'écriture plus petit que le nôtre refuse aussi"
+muter src/domaine/depot.ts \
+  "          if (ecriture.remplacerLesMedias) demandes.push(magasin.clear())
+" \
+  "" \
+  "L1 une restauration efface les médias qu'elle n'apporte pas, dans la même transaction"
+muter src/domaine/depot.ts \
+  "        if (!enregistree) {
+          await transaction.done
+          return 0
+        }
+        const gardes = identifiantsPersonnalises(reprendre(enregistree))" \
+  "        const gardes = enregistree ? identifiantsPersonnalises(reprendre(enregistree)) : { images: [], sons: [] }" \
+  "L1 le ménage ne supprime rien quand la configuration est absente"
+muter src/App.vue \
+  "      const restauree = replierSurLesMediasLivres(
+" \
+  "      mode.value = 'enfant'
+      const restauree = replierSurLesMediasLivres(
+" \
+  "L1 la restauration ne revient chez l'enfant qu'une fois écrite"
+muter src/domaine/depot.ts \
+  "    terminated() {
+      if (connexion === ouverture) connexion = null
+    }," \
+  "" \
+  "L1 une connexion coupée par le navigateur se rouvre"
+muter src/domaine/depot.ts \
+  "    blocking() {
+      oublierLaConnexion()
+      surBaseDepassee?.()
+    }," \
+  "" \
+  "L1 la base s'écarte devant un onglet qui veut une version plus haute"
+
+muter src/domaine/depot.ts \
+  "presents.has(id))) throw new MediaDejaPresent()" \
+  "presents.has(id))) void 0" \
+  "L2 ajouter des planches ne remplace aucune photo"
+muter src/domaine/archive.ts \
+  "  return typeof valeur === 'string' && /^(#[0-9a-f]{6})?\$/i.test(valeur)" \
+  "  return typeof valeur === 'string'" \
+  "L2 une couleur du fichier ne fait sortir aucune requête"
+muter src/domaine/archive.ts \
+  "    ...(configuration.ext_mesmots_livraisons ? { ext_mesmots_livraisons: configuration.ext_mesmots_livraisons } : {})," \
+  "" \
+  "L2 la mémoire des livraisons voyage dans la sauvegarde"
+muter src/composants/EditeurCase.vue \
+  "          :disabled=\"!!attenteAvantEnregistrer\"" \
+  "" \
+  "L5 on n'enregistre pas un mot pendant la prise de voix"
+muter src/composants/EspaceParents.vue \
+  "    if (deplacementImpossible.value) return" \
+  "" \
+  "L5 un mot du corps ne s'échange pas avec une autre page" e2e
+muter src/App.vue \
+  "  if (appui !== numeroAppui) return" \
+  "" \
+  "L4 le dernier mot touché parle, pas une voix lue en retard"
+muter src/domaine/lecteurAudio.ts \
+  "      if (lecture !== this.lecture) return" \
+  "" \
+  "L4 l'échec d'un mot remplacé ne coupe pas le suivant"
+muter src/domaine/lecteurAudio.ts \
+  "    this.gardeTemps = setTimeout(() => {
+      eteindre()
+" \
+  "    this.gardeTemps = setTimeout(() => {
+" \
+  "L4 une synthèse muette laisse la case s'éteindre"
+muter src/App.vue \
+  "    (phrase.value.length === 0 ? ecranDelaisse.value : longtempsSansGeste.value) &&" \
+  "    (phrase.value.length === 0 || longtempsSansGeste.value) &&" \
+  "L3 pas de rechargement entre deux demandes de l'enfant"
+muter src/App.vue \
+  "const GESTES = ['pointerdown', 'keydown', 'click'] as const" \
+  "const GESTES = ['pointerdown'] as const" \
+  "L3 un appui au contacteur est un geste"
+muter src/App.vue \
+  "    idPageChoisie.value = reprise.idPage
+    rearmerRetour()" \
+  "    idPageChoisie.value = reprise.idPage" \
+  "L3 le retour automatique survit à la mise à jour"
+muter src/composants/CaseCommunication.vue \
+  "  if (evenement.repeat) evenement.preventDefault()" \
+  "" \
+  "L5 Entrée maintenue ne répète pas le mot"
+# Lot 1, tour 1 : la chaîne des gestes, la base illisible, la base sans réponse, la place pleine
+muter src/App.vue \
+  "if (!geste.affichageApresCoup && gestesEnChaine === 0) return" \
+  "if (true) return" \
+  "L1 un geste affiché après coup attend son tour derrière le geste en cours"
+muter src/App.vue \
+  "if (!geste.affichageApresCoup && gestesEnChaine === 0) return" \
+  "if (false) return" \
+  "L1 un geste simple part tout de suite quand rien n'attend"
+muter src/App.vue \
+  "  if (geste.remplacement) remplacementsEnCours.value += 1
+" \
+  "" \
+  "L1 l'espace parents est inerte pendant un remplacement complet"
+muter src/App.vue \
+  "  ecrituresEnCours.value += 1
+  const echecsVus" \
+  "  const echecsVus" \
+  "L1 un geste compte comme écriture en cours dès son entrée"
+muter src/App.vue \
+  "    ecrituresEnCours.value === 0," \
+  "    true," \
+  "L1 le rechargement attend la fin des écritures"
+muter src/App.vue \
+  "if (depotIllisible.value && !geste.remplacement) throw new DepotNonLu()" \
+  "" \
+  "L1 un geste ordinaire est refusé avant de changer l'écran quand la base est illisible"
+muter src/App.vue \
+  "    if (geste.remplacement) depotIllisible.value = false
+" \
+  "" \
+  "L1 une restauration réussie rend la base utilisable"
+muter src/App.vue \
+  "configuration.value?.reglages.modifieDepuisSauvegarde && !depotIllisible.value" \
+  "configuration.value?.reglages.modifieDepuisSauvegarde" \
+  "L1 pas de rappel de sauvegarde sur une base illisible"
+muter src/App.vue \
+  "await (geste.remplacement ? ecriture : avantLeDelai(ecriture))" \
+  "await ecriture" \
+  "L1 une base sans réponse est déclarée illisible après le délai"
+muter src/App.vue \
+  "return await avantLeDelai(chargerConfiguration(graineDe(langue.value)))" \
+  "return await chargerConfiguration(graineDe(langue.value))" \
+  "L1 une première lecture sans réponse montre la démo"
+muter src/App.vue \
+  "  if ((cause as { name?: string } | null)?.name === 'QuotaExceededError') {" \
+  "  if (false) {" \
+  "L1 la place pleine se dit avec ses mots"
+muter src/composants/SauvegardeParents.vue \
+  ":disabled=\"enCours || props.depotIllisible\"" \
+  ":disabled=\"enCours\"" \
+  "L1 pas de sauvegarde d'une base illisible"
+muter src/domaine/depot.ts \
+  "    if (versionConnue === null && !ecriture.remplacerLesMedias) throw new DepotNonLu()" \
+  "" \
+  "L1 un geste ordinaire est refusé sur une base non lue, avant toute ouverture"
+muter src/domaine/depot.ts \
+  "        // réveillée après le délai, cette écriture est déjà annoncée comme perdue
+        refuserSiSansReponse()" \
+  "" \
+  "L1 un geste réveillé après le délai n'écrase rien"
+muter src/domaine/depot.ts \
+  "  for (const rejeter of enAttente) rejeter(new DepotSansReponse())" \
+  "" \
+  "L1 une restauration coincée derrière un geste muet rend la main"
+muter src/App.vue \
+  "if (echecs === echecsVus) erreurEnregistrement.value = ''" \
+  "erreurEnregistrement.value = ''" \
+  "L1 une photo refusée reste dite quand le geste suivant réussit"
+muter src/App.vue \
+  "depart === toRaw(sauvegardee) ? { configuration: marquerSauvegardee(depart) } : undefined" \
+  "{ configuration: marquerSauvegardee(depart) }" \
+  "L1 un changement absent du fichier garde le rappel de sauvegarde"
+muter src/domaine/depot.ts \
+  "        if ((cause as { name?: string } | null)?.name !== 'QuotaExceededError') throw cause" \
+  "        throw cause" \
+  "L1 tout effacer à place pleine vide d'abord, sème ensuite"
+muter src/domaine/depot.ts \
+  "        if (versionConnue === numero - 1) versionConnue = numero" \
+  "        versionConnue = numero" \
+  "L1 le ménage ne rend pas à une page en retard un numéro qu'elle n'a pas lu"
+muter src/domaine/depot.ts \
+  "    const ancienne = (await magasin.get(CLE_V1)) as Planche | undefined" \
+  "    const ancienne = undefined as Planche | undefined" \
+  "L1 la planche unique de la première version est reprise"
+
+muter src/domaine/langues.ts \
+  "  if (!intacte) return avecLangue" \
+  "" \
+  "L7 changer de langue ne remplace jamais les mots d'une famille"
+muter src/domaine/archive.ts \
+  "planche.locale.startsWith('en') ? () => undefined : sonLivre" \
+  "sonLivre" \
+  "L7 un mot anglais ne retrouve pas une voix française"
+muter src/App.vue \
+  "livrerLesNouveautes(chargee, graineDe(langueDesMotsDe(chargee)))" \
+  "livrerLesNouveautes(chargee, graineDe('en'))" \
+  "L7 une mise à jour livre les mots dans la langue des mots, pas en anglais"
+muter src/App.vue \
+  "{ ...configurationRestauree.reglages, langue: depart.reglages.langue }" \
+  "configurationRestauree.reglages" \
+  "L7 un fichier restauré ne change pas la langue du parent"
+muter src/domaine/lecteurAudio.ts \
+  "phrase.lang = (this.langue ?? langueDesMots.value) === 'en' ? 'en-US' : 'fr-FR'" \
+  "phrase.lang = 'fr-FR'" \
+  "L7 un mot anglais est lu par une voix anglaise"
+
+muter src/App.vue \
+  "  if (litLaPhrase.value) arreterLaRelecture()" \
+  "  litLaPhrase.value = false" \
+  "L7 un mot touché pendant la relecture ne reste pas muet"
+muter src/App.vue \
+  "graineDeSecours(!!navigator.serviceWorker?.controller)" \
+  "graineDe(langue.value)" \
+  "L7 base en panne : l'enfant garde des mots dans sa langue"
+muter src/composants/EspaceParents.vue \
+  "watch(langueDesMots, relireLEtatDeLaVoix)" \
+  "" \
+  "L7 l'absence de voix anglaise se dit dès le changement de langue"
+muter src/domaine/lecteurAudio.ts \
+  "      this.gardeTemps = setTimeout(finir, DELAI_AVANT_LE_MOT_SUIVANT_MS - DELAI_SYNTHESE_MUETTE_MS)" \
+  "      finir()" \
+  "L7 la relecture attend une synthèse qui se réveille tard"
+
+muter src/App.vue \
+  "if (!depotIllisible.value) retenirLesLangues" \
+  "retenirLesLangues" \
+  "L7 une base non lue ne dit rien de la langue de la famille"
+muter src/App.vue \
+  "lecteur.langue = page ? langueDePlanche(page) : null" \
+  "lecteur.langue = null" \
+  "L7 un mot se lit dans la langue de sa page"
+muter src/App.vue \
+  "    if (geste.remplacement) depotIllisible.value = false
+    if (geste.affichageApresCoup) appliquerALAffichage(suite)
+" \
+  "    if (geste.affichageApresCoup) appliquerALAffichage(suite)
+    if (geste.remplacement) depotIllisible.value = false
+" \
+  "L7 une restauration réussie retient les langues"
+muter src/App.vue \
+  "    arreterLaRelecture()
+    phrase.value = []
+    dernierePhrase.value = ''" \
+  "    arreterLaRelecture()" \
+  "L7 changer la langue des mots vide la phrase"
+muter src/App.vue \
+  "lecteur.jouerBlob(son, contenu.vocalization, surFin, apres)" \
+  "lecteur.jouerBlob(son, contenu.vocalization, surFin)" \
+  "L7 la phrase continue après une voix de la famille"
+muter src/domaine/langues.ts \
+  "  if (!dejaEnService && !langueRetenue(CLE_LANGUE)) retenirLesLangues(supposee, supposee)
+" \
+  "" \
+  "L7 un appareil neuf en panne garde sa langue à la visite suivante"
+
+muter src/App.vue \
+  "graineDeSecours(controleeAuDemarrage)" \
+  "graineDeSecours(!!navigator.serviceWorker?.controller)" \
+  "L7 un appareil neuf le reste si le service worker arrive pendant l attente"
 
 # Une mutation vérifiée en bout en bout laisse dist/ construit depuis le code cassé.
 # Sans cette reconstruction, la capture d'écran suivante montre la mutation, pas le code.

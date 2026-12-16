@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { DUREE_APPUI_CLAVIER_MS } from '../domaine/protectionAppui'
 import type { CaseCommunication } from '../domaine/planche'
 import { utiliserPhotoDeCase } from '../composables/photoDeCase'
 
@@ -47,6 +48,18 @@ function terminerAppui() {
 function annulerAppui() {
   enfoncee.value = false
 }
+
+/** `detail` vaut 0 sans doigt ni souris : ceux-là ont déjà parlé par `pointerup`. */
+function surClic(evenement: MouseEvent) {
+  if (evenement.detail !== 0) return
+  const maintenant = performance.now()
+  emit('appui', maintenant - DUREE_APPUI_CLAVIER_MS, maintenant)
+}
+
+/** Entrée maintenue répète le clic : le mot se couperait lui-même plusieurs fois par seconde. */
+function sansRepetition(evenement: KeyboardEvent) {
+  if (evenement.repeat) evenement.preventDefault()
+}
 </script>
 
 <template>
@@ -60,6 +73,8 @@ function annulerAppui() {
     @pointerdown="commencerAppui"
     @pointerup="terminerAppui"
     @pointercancel="annulerAppui"
+    @click="surClic"
+    @keydown.enter="sansRepetition"
   >
     <span class="illustration">
       <!-- draggable="false" : sans lui le navigateur démarre son propre glisser-déposer

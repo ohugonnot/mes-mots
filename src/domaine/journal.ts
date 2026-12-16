@@ -1,3 +1,5 @@
+import { t } from '../textes'
+
 /**
  * Le journal de la journée, demandé par la mère : « la liste de ce qu'il a demandé dans la
  * journée, avec l'heure ». Sa condition, et c'est elle qui l'a posée, était l'effacement
@@ -65,7 +67,7 @@ export function entreesParHeure(entrees: EntreeJournal[]): HeureDuJour[] {
 
 /** Midi et minuit se disent, ils ne se chiffrent pas : « Vers 0 h » n'est pas du français. */
 function libelleHeure(heure: number): string {
-  if (heure === 0) return 'Vers minuit'
-  if (heure === 12) return 'Vers midi'
-  return `Vers ${heure} h`
+  if (heure === 0) return t('Vers minuit')
+  if (heure === 12) return t('Vers midi')
+  return t('Vers {0}\u00a0h', heure)
 }

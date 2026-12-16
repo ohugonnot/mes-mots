@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { LecteurAudio } from '../../src/domaine/lecteurAudio'
+import { etatDeLaVoix, LecteurAudio } from '../../src/domaine/lecteurAudio'
 import { AudioFactice } from './audioFactice'
 
 describe('lecteur audio', () => {
@@ -14,36 +14,63 @@ describe('lecteur audio', () => {
   })
 
   it('joue le son demandé', () => {
-    new LecteurAudio().jouer('/sons/oui.mp3')
-    expect(AudioFactice.creees.map((a) => a.src)).toEqual(['/sons/oui.mp3'])
+    new LecteurAudio().jouer('/sons/oui.mp3', 'le mot')
+    expect(AudioFactice.lectures).toEqual(['/sons/oui.mp3'])
   })
 
   it('coupe la phrase en cours quand une nouvelle commence', () => {
     // exigence EF-03. C'est le cœur du confort d'usage : l'enfant qui change d'avis
     // entend son nouveau mot tout de suite, il n'attend pas la fin du précédent.
     const lecteur = new LecteurAudio()
-    lecteur.jouer('/sons/oui.mp3')
-    lecteur.jouer('/sons/non.mp3')
+    lecteur.jouer('/sons/oui.mp3', 'le mot')
+    lecteur.jouer('/sons/non.mp3', 'le mot')
 
-    const [premier, second] = AudioFactice.creees as [AudioFactice, AudioFactice]
-    expect(premier.paused).toBe(true)
-    expect(second.paused).toBe(false)
+    const [element, ...autres] = AudioFactice.creees
+    expect(autres, 'chaque mot crée un élément que WebKit garde en mémoire').toEqual([])
+    expect(AudioFactice.lectures).toEqual(['/sons/oui.mp3', '/sons/non.mp3'])
+    expect(element!.paused).toBe(false)
   })
 
-  it('rembobine la phrase coupée, sinon elle reprendrait en son milieu', () => {
-    const lecteur = new LecteurAudio()
-    lecteur.jouer('/sons/oui.mp3')
-    AudioFactice.creees[0]!.currentTime = 1.4
-    lecteur.jouer('/sons/non.mp3')
+  it('un son illisible est dit par la voix de la tablette, une seule fois, et la case s éteint', async () => {
+    const dites: any[] = []
+    vi.stubGlobal('speechSynthesis', { speak: (p: any) => dites.push(p), cancel: () => undefined })
+    vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(public text: string) {} })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    AudioFactice.refuseDeJouer = true
+    const fins: string[] = []
 
-    expect(AudioFactice.creees[0]!.currentTime).toBe(0)
+    new LecteurAudio().jouer('/sons/absent.mp3', 'Je veux boire', () => fins.push('fin'))
+    // le navigateur signale le même échec deux fois : par `error`, puis par le rejet de `play`
+    AudioFactice.creees[0]!.onerror?.()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(dites.map((p) => p.text)).toEqual(['Je veux boire'])
+    dites[0].onend()
+    expect(fins).toEqual(['fin'])
+  })
+
+  it('l échec tardif d un mot déjà remplacé ne coupe pas le suivant', async () => {
+    const dites: string[] = []
+    vi.stubGlobal('speechSynthesis', { speak: (p: any) => dites.push(p.text), cancel: () => undefined })
+    vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(public text: string) {} })
+    const lecteur = new LecteurAudio()
+    AudioFactice.refuseDeJouer = true
+    lecteur.jouer('/sons/oui.mp3', 'Oui')
+    AudioFactice.refuseDeJouer = false
+    lecteur.jouer('/sons/non.mp3', 'Non')
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(dites, 'OUI a parlé par-dessus NON').toEqual([])
+    expect(AudioFactice.creees[0]!.paused).toBe(false)
   })
 
   it('laisse une trace en console quand le son est illisible', async () => {
     AudioFactice.refuseDeJouer = true
     const trace = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    new LecteurAudio().jouer('/sons/absent.mp3')
+    new LecteurAudio().jouer('/sons/absent.mp3', 'le mot')
 
     await vi.waitFor(() => expect(trace).toHaveBeenCalled())
     expect(String(trace.mock.calls[0]![0])).toContain('/sons/absent.mp3')
@@ -64,9 +91,9 @@ describe('lecteur audio, son personnalisé de la famille (P8)', () => {
   it('joue un blob par une URL d objet', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:son-famille')
 
-    new LecteurAudio().jouerBlob(new Blob(['un son']))
+    new LecteurAudio().jouerBlob(new Blob(['un son']), 'le mot')
 
-    expect(AudioFactice.creees.map((a) => a.src)).toEqual(['blob:son-famille'])
+    expect(AudioFactice.lectures).toEqual(['blob:son-famille'])
   })
 
   it("libère l'URL d'objet quand une nouvelle lecture coupe la précédente", () => {
@@ -74,8 +101,8 @@ describe('lecteur audio, son personnalisé de la famille (P8)', () => {
     const espionRevoke = vi.spyOn(URL, 'revokeObjectURL')
 
     const lecteur = new LecteurAudio()
-    lecteur.jouerBlob(new Blob(['a']))
-    lecteur.jouerBlob(new Blob(['b']))
+    lecteur.jouerBlob(new Blob(['a']), 'le mot')
+    lecteur.jouerBlob(new Blob(['b']), 'le mot')
 
     expect(espionRevoke).toHaveBeenCalledWith('blob:a')
   })
@@ -85,8 +112,8 @@ describe('lecteur audio, son personnalisé de la famille (P8)', () => {
     const espionRevoke = vi.spyOn(URL, 'revokeObjectURL')
 
     const lecteur = new LecteurAudio()
-    lecteur.jouerBlob(new Blob(['a']))
-    lecteur.jouer('/sons/oui.mp3')
+    lecteur.jouerBlob(new Blob(['a']), 'le mot')
+    lecteur.jouer('/sons/oui.mp3', 'le mot')
 
     expect(espionRevoke).toHaveBeenCalledWith('blob:a')
   })
@@ -103,7 +130,7 @@ describe('le volume choisi par le parent (P9)', () => {
     const lecteur = new LecteurAudio()
 
     lecteur.reglerVolume(0.4)
-    lecteur.jouer('/sons/maman.mp3')
+    lecteur.jouer('/sons/maman.mp3', 'le mot')
 
     expect(AudioFactice.creees.at(-1)!.volume).toBe(0.4)
   })
@@ -113,14 +140,14 @@ describe('le volume choisi par le parent (P9)', () => {
     const lecteur = new LecteurAudio()
 
     lecteur.reglerVolume(0.4)
-    lecteur.jouerBlob(new Blob(['voix']))
+    lecteur.jouerBlob(new Blob(['voix']), 'le mot')
 
     expect(AudioFactice.creees.at(-1)!.volume).toBe(0.4)
   })
 
   it('rattrape le son déjà en cours, pour que le parent entende son réglage tout de suite', () => {
     const lecteur = new LecteurAudio()
-    lecteur.jouer('/sons/maman.mp3')
+    lecteur.jouer('/sons/maman.mp3', 'le mot')
 
     lecteur.reglerVolume(0.4)
 
@@ -131,7 +158,7 @@ describe('le volume choisi par le parent (P9)', () => {
     const lecteur = new LecteurAudio()
 
     lecteur.reglerVolume(-3)
-    lecteur.jouer('/sons/maman.mp3')
+    lecteur.jouer('/sons/maman.mp3', 'le mot')
 
     expect(AudioFactice.creees.at(-1)!.volume).toBe(0)
   })
@@ -197,7 +224,7 @@ describe('la voix de la tablette, faute de son enregistré', () => {
     const lecteur = new LecteurAudio()
     lecteur.lireTexte('La promenade')
 
-    lecteur.jouer('/sons/oui.mp3')
+    lecteur.jouer('/sons/oui.mp3', 'le mot')
 
     expect(synthese.coupures).toHaveLength(1)
   })
@@ -225,6 +252,51 @@ describe('la voix de la tablette, faute de son enregistré', () => {
     expect(fins).toEqual(['fin'])
   })
 
+  it('une synthèse muette laisse la case s éteindre, et une fin tardive ne compte pas deux fois', () => {
+    vi.useFakeTimers()
+    const fins: string[] = []
+    new LecteurAudio().lireTexte('La promenade', () => fins.push('fin'))
+
+    vi.advanceTimersByTime(2400)
+    expect(fins).toEqual([])
+    vi.advanceTimersByTime(200)
+    expect(fins).toEqual(['fin'])
+    expect(synthese.coupures, 'la voix partie en retard doit être entendue').toEqual([])
+
+    synthese.dites[0]!.onend?.()
+    expect(fins).toEqual(['fin'])
+    vi.useRealTimers()
+  })
+
+  it('le mot suivant d une phrase attend une synthèse qui se réveille tard, mais pas pour toujours', () => {
+    vi.useFakeTimers()
+    const suites: string[] = []
+    const lecteur = new LecteurAudio()
+    lecteur.lireTexte('Maman', undefined, () => suites.push('réveillée'))
+    vi.advanceTimersByTime(2600)
+    expect(suites).toEqual([])
+    synthese.dites[0]!.onend?.()
+    expect(suites).toEqual(['réveillée'])
+
+    lecteur.lireTexte('Papa', undefined, () => suites.push('muette'))
+    vi.advanceTimersByTime(8100)
+    expect(suites).toEqual(['réveillée', 'muette'])
+    vi.useRealTimers()
+  })
+
+  it('une phrase longue garde la case vivante jusqu à sa fin', () => {
+    vi.useFakeTimers()
+    const fins: string[] = []
+    new LecteurAudio().lireTexte('La promenade', () => fins.push('fin'))
+    ;(synthese.dites[0] as any).onstart()
+
+    vi.advanceTimersByTime(6000)
+    expect(fins).toEqual([])
+    vi.advanceTimersByTime(15_000)
+    expect(fins).toEqual(['fin'])
+    vi.useRealTimers()
+  })
+
   it('sur un appareil sans synthèse, rend la main au lieu de laisser la case vivante', () => {
     vi.stubGlobal('speechSynthesis', undefined)
     const fins: string[] = []
@@ -232,5 +304,19 @@ describe('la voix de la tablette, faute de son enregistré', () => {
     new LecteurAudio().lireTexte('La promenade', () => fins.push('fin'))
 
     expect(fins).toEqual(['fin'])
+  })
+})
+
+describe('ce que le parent lit sur la voix de la tablette', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['aucune synthèse', undefined, 'absente'],
+    ['liste vide, courant sur Android qui parle pourtant', [], 'inconnue'],
+    ['anglais seulement', ['en-US'], 'autre-langue'],
+    ['français du Canada', ['en-US', 'fr-CA'], 'presente'],
+  ])('%s', (_, langues, attendu) => {
+    vi.stubGlobal('speechSynthesis', langues && { getVoices: () => (langues as string[]).map((lang) => ({ lang })) })
+    expect(etatDeLaVoix()).toBe(attendu)
   })
 })

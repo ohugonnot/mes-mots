@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { openDBFactice } from './idbFactice'
 
 /**
  * `modifieDepuisSauvegarde` (B4) n'existait pas avant le lot 4 : une configuration déjà
@@ -13,25 +14,25 @@ const configurationSansDrapeau = vi.hoisted(() => ({
   reglages: { retourAutomatique: true },
 }))
 
-vi.mock('idb', () => ({
-  openDB: () =>
-    Promise.resolve({
-      get: (_magasin: string, cle: string) =>
-        Promise.resolve(cle === 'configuration' ? configurationSansDrapeau : undefined),
-      put: () => Promise.resolve(),
-    }),
-}))
+const etatBase = vi.hoisted(() => ({ version: 0, stores: new Map<string, Map<string, unknown>>(), panne: false }))
+
+vi.mock('idb', () => ({ openDB: openDBFactice(etatBase) }))
 
 describe('reprise d une configuration enregistrée avant le lot 4', () => {
   beforeEach(() => {
     vi.resetModules()
+    etatBase.version = 5
+    etatBase.panne = false
+    etatBase.stores = new Map([['config', new Map<string, unknown>([['configuration', configurationSansDrapeau]])]])
   })
 
   it('complète modifieDepuisSauvegarde à false au lieu de planter', async () => {
     const { chargerConfiguration } = await import('../../src/domaine/depot')
     const { CONFIGURATION_DEMO } = await import('../../src/domaine/plancheDemo')
 
-    const reprise = await chargerConfiguration(CONFIGURATION_DEMO)
+    const lecture = await chargerConfiguration(CONFIGURATION_DEMO)
+    if (lecture.etat !== 'lue') throw new Error('la configuration de la famille doit se lire')
+    const reprise = lecture.configuration
 
     expect(reprise.reglages.modifieDepuisSauvegarde).toBe(false)
     // rien d'autre n'a bougé au passage
@@ -45,7 +46,9 @@ describe('reprise d une configuration enregistrée avant le lot 4', () => {
     const { chargerConfiguration } = await import('../../src/domaine/depot')
     const { CONFIGURATION_DEMO } = await import('../../src/domaine/plancheDemo')
 
-    const reprise = await chargerConfiguration(CONFIGURATION_DEMO)
+    const lecture = await chargerConfiguration(CONFIGURATION_DEMO)
+    if (lecture.etat !== 'lue') throw new Error('la configuration de la famille doit se lire')
+    const reprise = lecture.configuration
 
     expect(reprise.reglages.volume).toBe(70)
     expect(reprise.reglages.fermeteAppui).toBe('normal')

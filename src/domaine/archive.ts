@@ -7,6 +7,7 @@
  * ressources déjà lues (images, sons) et rend des octets, ce qui le rend testable
  * sans navigateur.
  */
+import { t } from '../textes'
 import { strFromU8, strToU8, unzipSync, zipSync, type Unzipped, type Zippable } from 'fflate'
 import {
   identifiantPersonnalise,
@@ -121,6 +122,7 @@ interface Manifeste {
   ext_mesmots_barre: string
   ext_mesmots_reglages: Reglages
   ext_mesmots_date: string
+  ext_mesmots_livraisons?: string[]
 }
 
 function construireManifeste(
@@ -159,6 +161,8 @@ function construireManifeste(
     ext_mesmots_barre: configuration.barre.id,
     ext_mesmots_reglages: configuration.reglages,
     ext_mesmots_date: date,
+    // sans elle, un contexte livré que la famille a supprimé revient au lancement qui suit
+    ...(configuration.ext_mesmots_livraisons ? { ext_mesmots_livraisons: configuration.ext_mesmots_livraisons } : {}),
   }
 }
 
@@ -245,7 +249,8 @@ export function replierSurLesMediasLivres(
     buttons: planche.buttons.map((bouton) => ({
       ...bouton,
       image_id: replier(bouton.image_id, 'images', imagePictogrammeLivre),
-      sound_id: replier(bouton.sound_id, 'sons', sonLivre),
+      // les voix livrées parlent français : un mot anglais se lira
+      sound_id: replier(bouton.sound_id, 'sons', planche.locale.startsWith('en') ? () => undefined : sonLivre),
     })),
   })
   return {
@@ -322,12 +327,12 @@ function ouvrirZip(octets: Uint8Array): Unzipped {
   } catch (cause) {
     if (cause instanceof Error && cause.message === 'archive trop volumineuse') {
       throw new Error(
-        'Cette sauvegarde est bien trop volumineuse pour être une sauvegarde de mots. ' +
-          "Elle n'a pas été ouverte, pour ne pas bloquer la tablette.",
+        t('Cette sauvegarde est bien trop volumineuse pour être une sauvegarde de mots. ' +
+          "Elle n'a pas été ouverte, pour ne pas bloquer la tablette."),
         { cause },
       )
     }
-    throw new Error("Ce fichier n'est pas reconnu comme une sauvegarde : ce n'est pas une archive zip.", {
+    throw new Error(t("Ce fichier n'est pas reconnu comme une sauvegarde : ce n'est pas une archive zip."), {
       cause,
     })
   }
@@ -336,43 +341,61 @@ function ouvrirZip(octets: Uint8Array): Unzipped {
 function lireManifeste(fichiers: Unzipped): Manifeste {
   const brut = fichiers['manifest.json']
   if (!brut) {
-    throw new Error("Ce fichier n'est pas reconnu comme une sauvegarde : il manque le manifeste.")
+    throw new Error(t("Ce fichier n'est pas reconnu comme une sauvegarde : il manque le manifeste."))
   }
   let manifeste: Partial<Manifeste>
   try {
     manifeste = JSON.parse(strFromU8(brut))
   } catch (cause) {
-    throw new Error("Ce fichier n'est pas reconnu comme une sauvegarde : son manifeste est illisible.", {
+    throw new Error(t("Ce fichier n'est pas reconnu comme une sauvegarde : son manifeste est illisible."), {
       cause,
     })
   }
   if (!Array.isArray(manifeste.ext_mesmots_contextes) || typeof manifeste.ext_mesmots_barre !== 'string') {
     throw new Error(
-      "Ce fichier n'est pas une sauvegarde de Mes mots : il lui manque les informations attendues.",
+      t("Ce fichier n'est pas une sauvegarde de Mes mots : il lui manque les informations attendues."),
     )
   }
   // Un format inconnu était accepté en silence, constat du radar E5. Le lire quand même
   // reviendrait à deviner ce qu'il contient ; on refuse, et on dit quoi faire.
   if (manifeste.format !== FORMAT_OBF) {
     throw new Error(
-      "Cette sauvegarde vient d'une version de l'application que celle-ci ne connaît pas. " +
-        "Mettez l'application à jour, puis réessayez.",
+      t("Cette sauvegarde vient d'une version de l'application que celle-ci ne connaît pas. " +
+        "Mettez l'application à jour, puis réessayez."),
     )
   }
+  if (!manifeste.ext_mesmots_contextes.some(aDesPages) || !manifeste.ext_mesmots_contextes.every(ressembleAUnContexte)) {
+    throw new Error(t("Cette sauvegarde est abîmée : elle ne contient aucune page de mots lisible."))
+  }
   return manifeste as Manifeste
+}
+
+function ressembleAUnContexte(valeur: unknown): valeur is { id: string; name: string; pages: string[] } {
+  if (typeof valeur !== 'object' || valeur === null) return false
+  const { id, name, pages } = valeur as Record<string, unknown>
+  return typeof id === 'string' && typeof name === 'string' && estUneListeDeTextes(pages)
+}
+
+function aDesPages(valeur: unknown): boolean {
+  return ressembleAUnContexte(valeur) && valeur.pages.length > 0
+}
+
+function estUneListeDeTextes(valeur: unknown): valeur is string[] {
+  return Array.isArray(valeur) && valeur.every((element) => typeof element === 'string')
 }
 
 /** Reconstruit une case champ par champ depuis un JSON externe non fiable, plutôt que de le croire sur parole. */
 function reconstruireCase(brut: Record<string, unknown>): CaseCommunication {
   const contenu: CaseCommunication = {
     id: brut.id as string,
-    label: brut.label as string,
-    vocalization: brut.vocalization as string,
+    label: String(brut.label ?? ''),
+    vocalization: String(brut.vocalization ?? ''),
   }
-  if (brut.image_id !== undefined) contenu.image_id = brut.image_id as string
-  if (brut.sound_id !== undefined) contenu.sound_id = brut.sound_id as string
-  if (brut.background_color !== undefined) contenu.background_color = brut.background_color as string
-  if (brut.border_color !== undefined) contenu.border_color = brut.border_color as string
+  if (typeof brut.image_id === 'string') contenu.image_id = brut.image_id
+  if (typeof brut.sound_id === 'string') contenu.sound_id = brut.sound_id
+  // la couleur finit dans un style : `url(…)` ferait sortir une requête de la tablette
+  if (estUneCouleur(brut.background_color)) contenu.background_color = brut.background_color
+  if (estUneCouleur(brut.border_color)) contenu.border_color = brut.border_color
   if (brut.hidden !== undefined) contenu.hidden = brut.hidden as boolean
   if (brut.ext_mesmots_enchaine !== undefined) {
     contenu.ext_mesmots_enchaine = brut.ext_mesmots_enchaine as string
@@ -381,6 +404,22 @@ function reconstruireCase(brut: Record<string, unknown>): CaseCommunication {
   // disparaît du corps : il existe encore, mais plus rien ne le montre
   if (brut.ext_mesmots_zone !== undefined) contenu.ext_mesmots_zone = brut.ext_mesmots_zone as string
   return contenu
+}
+
+function estUneCouleur(valeur: unknown): valeur is string {
+  return typeof valeur === 'string' && /^(#[0-9a-f]{6})?$/i.test(valeur)
+}
+
+function estUneGrille(order: unknown): boolean {
+  return (
+    Array.isArray(order) &&
+    order.length > 0 &&
+    order.every((ligne) => Array.isArray(ligne) && ligne.every((id) => id === null || typeof id === 'string'))
+  )
+}
+
+function estUnMot(valeur: unknown): boolean {
+  return typeof valeur === 'object' && valeur !== null && typeof (valeur as Record<string, unknown>).id === 'string'
 }
 
 function ressembleAUnePlanche(valeur: unknown): valeur is Record<string, unknown> {
@@ -392,24 +431,25 @@ function ressembleAUnePlanche(valeur: unknown): valeur is Record<string, unknown
     typeof p.name === 'string' &&
     typeof p.grid === 'object' &&
     p.grid !== null &&
-    Array.isArray((p.grid as Record<string, unknown>).order) &&
-    Array.isArray(p.buttons)
+    estUneGrille((p.grid as Record<string, unknown>).order) &&
+    Array.isArray(p.buttons) &&
+    p.buttons.every(estUnMot)
   )
 }
 
 function lirePlanche(fichiers: Unzipped, id: string): Planche {
   const brut = fichiers[`boards/${id}.obf`]
   if (!brut) {
-    throw new Error(`Cette sauvegarde est incomplète : la page « ${id} » est absente de l'archive.`)
+    throw new Error(t("Cette sauvegarde est incomplète : la page « {0} » est absente de l'archive.", id))
   }
   let contenu: unknown
   try {
     contenu = JSON.parse(strFromU8(brut))
   } catch (cause) {
-    throw new Error(`Cette sauvegarde est abîmée : la page « ${id} » n'est pas lisible.`, { cause })
+    throw new Error(t("Cette sauvegarde est abîmée : la page « {0} » n'est pas lisible.", id), { cause })
   }
   if (!ressembleAUnePlanche(contenu)) {
-    throw new Error(`Cette sauvegarde est abîmée : la page « ${id} » n'a pas la forme d'une planche.`)
+    throw new Error(t("Cette sauvegarde est abîmée : la page « {0} » n'a pas la forme d'une planche.", id))
   }
   const grille = contenu.grid as { rows: number; columns: number; order: (string | null)[][] }
   return {
@@ -458,6 +498,10 @@ export function lireArchive(
     format: 'open-board-0.1',
     contextes,
     barre,
+    // absente d'un fichier ancien : la livraison la reconstruit comme avant
+    ...(estUneListeDeTextes(manifeste.ext_mesmots_livraisons)
+      ? { ext_mesmots_livraisons: manifeste.ext_mesmots_livraisons }
+      : {}),
     // les défauts d'abord : une archive d'avant un réglage doit le recevoir éteint plutôt
     // que `undefined`, l'écran de l'enfant se décide sur ces booléens
     reglages: {

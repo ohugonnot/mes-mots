@@ -1,3 +1,5 @@
+import { langue, t } from '../textes'
+
 /**
  * Les valeurs proposées aux parents pour les réglages de P9. Nommées par ce qu'un parent
  * observe chez son enfant, jamais par ce que le code mesure : « appuis assurés » se décide
@@ -112,7 +114,8 @@ export function coteDeCaseEnCm(colonnes: number, lignes: number): number {
 export const coteDeCaseEcrit = (colonnes: number, lignes: number): string =>
   enCentimetres(coteDeCaseEnCm(colonnes, lignes))
 
-const enCentimetres = (valeur: number) => valeur.toFixed(1).replace('.', ',')
+const enCentimetres = (valeur: number) =>
+  langue.value === 'en' ? valeur.toFixed(1) : valeur.toFixed(1).replace('.', ',')
 
 /**
  * La taille d'une case, en un chiffre ou en deux. Retirer une colonne élargit les cases sans
@@ -123,5 +126,5 @@ export function tailleDeCaseEcrite(colonnes: number, lignes: number): string {
   const { largeur, hauteur } = cotesDeCaseEnCm(colonnes, lignes)
   const [enLargeur, enHauteur] = [enCentimetres(largeur), enCentimetres(hauteur)]
   if (enLargeur === enHauteur) return `${enLargeur} cm`
-  return `${enLargeur} cm de large et ${enHauteur} cm de haut`
+  return t('{0} cm de large et {1} cm de haut', enLargeur, enHauteur)
 }

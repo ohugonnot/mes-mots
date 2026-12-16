@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { openDBFactice } from './idbFactice'
 
 /**
  * Le volume s'enregistrait sous le nom de son niveau avant que la réglette existe. La
@@ -13,21 +14,24 @@ const configurationVolumeNomme = vi.hoisted(() => ({
   reglages: { retourAutomatique: true, modifieDepuisSauvegarde: false, volume: 'fort', fermeteAppui: 'assure', animations: true },
 }))
 
-vi.mock('idb', () => ({
-  openDB: () =>
-    Promise.resolve({
-      get: (_magasin: string, cle: string) =>
-        Promise.resolve(cle === 'configuration' ? configurationVolumeNomme : undefined),
-      put: () => Promise.resolve(),
-    }),
+const etatBase = vi.hoisted(() => ({
+  version: 5,
+  stores: new Map<string, Map<string, unknown>>(),
+  panne: false,
 }))
+
+vi.mock('idb', () => ({ openDB: openDBFactice(etatBase) }))
 
 describe('reprise d une configuration enregistrée avant la réglette de volume', () => {
   it('rend le pourcentage du niveau nommé, sans toucher au reste des réglages', async () => {
     const { chargerConfiguration } = await import('../../src/domaine/depot')
     const { CONFIGURATION_DEMO } = await import('../../src/domaine/plancheDemo')
 
-    const reprise = await chargerConfiguration(CONFIGURATION_DEMO)
+    etatBase.stores = new Map([['config', new Map<string, unknown>([['configuration', configurationVolumeNomme]])]])
+
+    const lecture = await chargerConfiguration(CONFIGURATION_DEMO)
+    if (lecture.etat !== 'lue') throw new Error('la configuration de la famille doit se lire')
+    const reprise = lecture.configuration
 
     expect(reprise.reglages.volume).toBe(100)
     expect(reprise.reglages.fermeteAppui).toBe('assure')

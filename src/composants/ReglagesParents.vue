@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../textes'
 import { computed, ref, watch } from 'vue'
 import {
   COTE_DE_CASE_MINIMUM_CM,
@@ -67,10 +68,10 @@ watch(
   () => (formeEssayee.value = null),
 )
 
-const AXES = [
-  { cle: 'colonnes', titre: 'Colonnes', unMoins: 'Une colonne de moins', unPlus: 'Une colonne de plus' },
-  { cle: 'lignes', titre: 'Lignes', unMoins: 'Une ligne de moins', unPlus: 'Une ligne de plus' },
-] as const
+const AXES = computed(() => [
+  { cle: 'colonnes', titre: t('Colonnes'), unMoins: t('Une colonne de moins'), unPlus: t('Une colonne de plus') },
+  { cle: 'lignes', titre: t('Lignes'), unMoins: t('Une ligne de moins'), unPlus: t('Une ligne de plus') },
+] as const)
 
 function decaler(cle: 'colonnes' | 'lignes', pas: number) {
   const valeur = Math.min(FORME_MAXIMUM, Math.max(FORME_MINIMUM, forme.value[cle] + pas))
@@ -84,8 +85,8 @@ const formeChangee = computed(
 /** Au présent tant que rien n'a bougé, au futur dès qu'un compteur a changé. */
 const lectureEnCm = computed(() => {
   const taille = tailleDeCaseEcrite(forme.value.colonnes, forme.value.lignes)
-  if (!formeChangee.value) return `Aujourd'hui, chaque case fait environ ${taille}.`
-  return `Avec ${forme.value.colonnes} colonnes et ${forme.value.lignes} lignes, chaque case fera environ ${taille}.`
+  if (!formeChangee.value) return t("Aujourd'hui, chaque case fait environ {0}.", taille)
+  return t('Avec {0} colonnes et {1} lignes, chaque case fera environ {2}.', forme.value.colonnes, forme.value.lignes, taille)
 })
 
 const tropPetite = computed(
@@ -104,7 +105,7 @@ const consequence = computed(() =>
     <!-- Trois groupes nommés par ce que le parent observe, et rangés du plus anodin au
          plus lourd de conséquences : le dangereux n'est jamais le premier sous le doigt. -->
     <fieldset>
-      <legend>Le volume</legend>
+      <legend>{{ t('Le volume') }}</legend>
       <div class="niveaux">
         <label v-for="niveau in VOLUMES" :key="niveau.cle" class="niveau">
           <input
@@ -115,13 +116,13 @@ const consequence = computed(() =>
             :data-volume="niveau.cle"
             @change="emit('reglerVolume', niveau.pourcentage)"
           />
-          <span>{{ niveau.libelle }}</span>
+          <span>{{ t(niveau.libelle) }}</span>
         </label>
       </div>
       <!-- au relâchement et non à chaque cran : un glissement de bout en bout réécrivait
            dix-huit fois la configuration entière dans IndexedDB -->
       <label class="reglette">
-        <span class="reglette-titre">Réglage fin</span>
+        <span class="reglette-titre">{{ t('Réglage fin') }}</span>
         <input
           type="range"
           :min="VOLUME_MINIMUM"
@@ -137,7 +138,7 @@ const consequence = computed(() =>
     </fieldset>
 
     <fieldset>
-      <legend>L'appui</legend>
+      <legend>{{ t("L'appui") }}</legend>
       <div class="niveaux">
         <label v-for="niveau in FERMETES" :key="niveau.cle" class="niveau">
           <input
@@ -148,14 +149,14 @@ const consequence = computed(() =>
             :data-fermete="niveau.cle"
             @change="emit('reglerFermete', niveau.cle)"
           />
-          <span>{{ niveau.libelle }}</span>
+          <span>{{ t(niveau.libelle) }}</span>
         </label>
       </div>
-      <p class="aide" data-aide-fermete>{{ fermeteChoisie().aide }}</p>
+      <p class="aide" data-aide-fermete>{{ t(fermeteChoisie().aide) }}</p>
     </fieldset>
 
     <fieldset>
-      <legend>L'écran de l'enfant</legend>
+      <legend>{{ t("L'écran de l'enfant") }}</legend>
       <label class="interrupteur">
         <input
           type="checkbox"
@@ -163,7 +164,7 @@ const consequence = computed(() =>
           data-reglage-retour
           @change="emit('reglerRetourAutomatique', ($event.target as HTMLInputElement).checked)"
         />
-        Revenir à l'écran de départ après 30 secondes sans appui
+        {{ t("Revenir à l'écran de départ après 30 secondes sans appui") }}
       </label>
       <label class="interrupteur">
         <input
@@ -172,7 +173,7 @@ const consequence = computed(() =>
           data-reglage-animations
           @change="emit('reglerAnimations', ($event.target as HTMLInputElement).checked)"
         />
-        Animer la case pendant que son mot est dit
+        {{ t('Animer la case pendant que son mot est dit') }}
       </label>
       <label class="interrupteur">
         <input
@@ -181,11 +182,10 @@ const consequence = computed(() =>
           data-reglage-enchainement
           @change="emit('reglerEnchainement', ($event.target as HTMLInputElement).checked)"
         />
-        Garder les mots les uns après les autres
+        {{ t('Garder les mots les uns après les autres') }}
       </label>
       <p class="aide" data-aide-enchainement>
-        L'enfant touche plusieurs cases, elles s'affichent en haut, et il peut se faire
-        relire toute la phrase.
+        {{ t("L'enfant touche plusieurs cases, elles s'affichent en haut, et il peut se faire relire toute la phrase.") }}
       </p>
       <label class="interrupteur">
         <input
@@ -194,19 +194,17 @@ const consequence = computed(() =>
           data-reglage-corps
           @change="emit('reglerCorpsAToucher', ($event.target as HTMLInputElement).checked)"
         />
-        Montrer la douleur sur un corps
+        {{ t('Montrer la douleur sur un corps') }}
       </label>
       <p class="aide" data-aide-corps>
-        Coché, « J'ai mal » montre deux corps dessinés, de face et de dos, et le doigt se pose
-        sur l'endroit. Décoché, ce sont des cases comme partout ailleurs, une par partie du
-        corps. Les mêmes mots, les mêmes voix : seule la forme change.
+        {{ t("Coché, « J'ai mal » montre deux corps dessinés, de face et de dos, et le doigt se pose sur l'endroit. Décoché, ce sont des cases comme partout ailleurs, une par partie du corps. Les mêmes mots, les mêmes voix : seule la forme change.") }}
       </p>
     </fieldset>
 
     <!-- Le dernier groupe de l'écran, parce que c'est le seul réglage qui déplace des mots :
          l'enfant repère les siens à leur place, et il devra en réapprendre certains. -->
     <fieldset>
-      <legend>La forme de la grille</legend>
+      <legend>{{ t('La forme de la grille') }}</legend>
       <!-- Les compteurs à côté de l'aperçu dès qu'il y a la place : empilés, ils poussaient
            la conséquence et le bouton sous la ligne de flottaison. -->
       <div class="forme-reglage">
@@ -257,22 +255,21 @@ const consequence = computed(() =>
 
       <p class="aide" data-forme-lecture>{{ lectureEnCm }}</p>
       <p v-if="tropPetite" class="alerte" data-forme-alerte>
-        En dessous de 2,5 cm, une case devient difficile à viser pour un doigt d'enfant.
+        {{ t("En dessous de 2,5 cm, une case devient difficile à viser pour un doigt d'enfant.") }}
       </p>
       <p v-if="formeChangee" class="aide" data-forme-consequence>{{ consequence }}</p>
 
       <!-- Le bouton n'apparaît qu'une fois un compteur bougé : gris et désactivé, il refusait
            l'appui sans jamais dire ce qui manquait. Au repos, c'est la phrase qui parle. -->
       <p v-if="!formeChangee" class="aide" data-forme-invite>
-        Changez les chiffres pour voir ce que donnerait une autre forme. Rien ne bouge sur la
-        tablette avant votre confirmation.
+        {{ t('Changez les chiffres pour voir ce que donnerait une autre forme. Rien ne bouge sur la tablette avant votre confirmation.') }}
       </p>
       <div v-else class="actions-forme">
         <button type="button" class="changer-forme" data-forme-changer @click="emit('changerForme', forme)">
-          Changer la forme de la grille
+          {{ t('Changer la forme de la grille') }}
         </button>
         <button type="button" class="annuler-forme" data-forme-annuler @click="formeEssayee = null">
-          Annuler
+          {{ t('Annuler') }}
         </button>
       </div>
     </fieldset>

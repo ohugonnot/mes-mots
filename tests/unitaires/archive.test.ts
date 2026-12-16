@@ -258,6 +258,42 @@ describe('lireArchive refuse une archive illisible, message compris par un paren
   })
 })
 
+describe('un fichier modifié ou abîmé', () => {
+  const premiere = CONFIGURATION_DEMO.contextes[0]!.pages[0]!.id
+  /** La sauvegarde de la démo, dont on retouche le manifeste ou la première page. */
+  function refaire(retoucher: (manifeste: any, page: any) => void): Uint8Array {
+    const livree = { ...CONFIGURATION_DEMO, ext_mesmots_livraisons: ['maison', 'douleur'] }
+    const entrees = unzipSync(construireArchive(livree, ressourcesPour(livree)).octets)
+    const manifeste = JSON.parse(strFromU8(entrees['manifest.json']!))
+    const page = JSON.parse(strFromU8(entrees[`boards/${premiere}.obf`]!))
+    retoucher(manifeste, page)
+    entrees['manifest.json'] = strToU8(JSON.stringify(manifeste))
+    entrees[`boards/${premiere}.obf`] = strToU8(JSON.stringify(page))
+    return zipSync(entrees)
+  }
+
+  it('garde la mémoire des planches livrées, et accepte un ancien fichier qui ne l a pas', () => {
+    expect(lireArchive(refaire(() => undefined)).configuration.ext_mesmots_livraisons).toEqual(['maison', 'douleur'])
+    const ancien = refaire((manifeste) => delete manifeste.ext_mesmots_livraisons)
+    expect(lireArchive(ancien).configuration).not.toHaveProperty('ext_mesmots_livraisons')
+  })
+
+  it('une couleur qui appelle un serveur ne passe pas', () => {
+    const lue = lireArchive(refaire((_, page) => (page.buttons[0].background_color = 'url(https://exemple.fr/x.png)')))
+    expect(lue.configuration.contextes[0]!.pages[0]!.buttons[0]).not.toHaveProperty('background_color')
+  })
+
+  it.each([
+    ['aucun contexte', (m: any) => (m.ext_mesmots_contextes = [])],
+    ['contexte sans pages', (m: any) => delete m.ext_mesmots_contextes[0].pages],
+    ['ligne de grille nulle', (_: any, p: any) => (p.grid.order[1] = null)],
+    ['grille vide', (_: any, p: any) => (p.grid.order = [])],
+    ['mot nul', (_: any, p: any) => (p.buttons[0] = null)],
+  ])('refuse : %s', (_, retouche) => {
+    expect(() => lireArchive(refaire(retouche))).toThrow(/abîmée/)
+  })
+})
+
 describe('inventaire', () => {
   it('compte juste sur une configuration dont les nombres sont connus à la main', () => {
     const tordue = construireConfigurationTordue()

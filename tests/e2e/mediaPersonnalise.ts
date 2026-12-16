@@ -21,14 +21,11 @@ async function ecrireRessourcePersonnalisee(
         requete.onsuccess = () => resolve(requete.result)
         requete.onerror = () => reject(requete.error)
       })
+      // photo et référence ensemble, comme l'application : en deux fois, le ménage du démarrage
+      // passe parfois entre les deux et efface une photo qu'aucun mot ne réclame encore
       await new Promise<void>((resolve, reject) => {
-        const transaction = base.transaction(magasin, 'readwrite')
+        const transaction = base.transaction([magasin, 'config'], 'readwrite')
         transaction.objectStore(magasin).put(new Blob([octets], { type }), idCase)
-        transaction.oncomplete = () => resolve()
-        transaction.onerror = () => reject(transaction.error)
-      })
-      await new Promise<void>((resolve, reject) => {
-        const transaction = base.transaction('config', 'readwrite')
         const magasinConfig = transaction.objectStore('config')
         const lecture = magasinConfig.get('configuration')
         lecture.onsuccess = () => {

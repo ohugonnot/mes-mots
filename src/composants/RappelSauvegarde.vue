@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../textes'
 import { computed, ref } from 'vue'
 import { inventaireActuel } from '../domaine/archive'
 import { effectuerSauvegarde } from '../domaine/sauvegarde'
@@ -8,26 +9,32 @@ const props = defineProps<{ configuration: Configuration }>()
 const emit = defineEmits<{ sauvegarder: [configuration: Configuration]; plusTard: [] }>()
 
 const enCours = ref(false)
+const manquantes = ref(0)
 const nombreDeMots = computed(() => inventaireActuel(props.configuration).cases)
 
 async function surCliqueSauvegarder() {
   enCours.value = true
-  const { configurationSauvegardee } = await effectuerSauvegarde(props.configuration)
-  emit('sauvegarder', configurationSauvegardee)
+  const sauvegardee = props.configuration
+  const { ressourcesManquantes } = await effectuerSauvegarde(sauvegardee)
+  enCours.value = false
+  manquantes.value = ressourcesManquantes.length
+  if (manquantes.value === 0) emit('sauvegarder', sauvegardee)
 }
 </script>
 
 <template>
   <div class="rappel-sauvegarde" data-rappel-sauvegarde>
     <div class="panneau">
-      <h2>Pensez à sauvegarder</h2>
+      <h2>{{ t('Pensez à sauvegarder') }}</h2>
       <p data-rappel-texte>
-        La tablette contient {{ nombreDeMots }} mots, et rien n'a été sauvegardé depuis les
-        derniers changements. Sans fichier de sauvegarde, ils peuvent être perdus.
+        {{ t("La tablette contient {0} mots, et rien n'a été sauvegardé depuis les derniers changements. Sans fichier de sauvegarde, ils peuvent être perdus.", nombreDeMots) }}
+      </p>
+      <p v-if="manquantes" data-rappel-partielle>
+        {{ t('Le fichier est enregistré, mais il y manque {0} image(s) ou son(s). Réessayez, ou touchez « Plus tard ».', manquantes) }}
       </p>
       <div class="actions">
         <button type="button" class="secondaire" data-plus-tard @click="emit('plusTard')">
-          Plus tard
+          {{ t('Plus tard') }}
         </button>
         <button
           type="button"
@@ -36,7 +43,7 @@ async function surCliqueSauvegarder() {
           :disabled="enCours"
           @click="surCliqueSauvegarder"
         >
-          {{ enCours ? 'Sauvegarde en cours…' : 'Enregistrer une sauvegarde' }}
+          {{ enCours ? t('Sauvegarde en cours…') : t('Enregistrer une sauvegarde') }}
         </button>
       </div>
     </div>

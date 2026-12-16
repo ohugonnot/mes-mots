@@ -20,6 +20,10 @@ export interface Appui {
   finMs: number
 }
 
+/** Un appui au clavier, au contacteur ou au lecteur d'écran n'a pas de durée : on lui en prête
+ *  une, plus longue que la plus exigeante des fermetés, qui vise les mains qui frôlent. */
+export const DUREE_APPUI_CLAVIER_MS = 10_000
+
 export interface VerdictAppui {
   active: boolean
 }

@@ -37,7 +37,9 @@ describe('montée de version 2 vers 4 (P4, P8)', () => {
   it('garde une configuration déjà enregistrée et crée les magasins images et sons', async () => {
     const { chargerConfiguration } = await import('../../src/domaine/depot')
 
-    const reprise = await chargerConfiguration(CONFIGURATION_DEMO)
+    const lecture = await chargerConfiguration(CONFIGURATION_DEMO)
+    if (lecture.etat !== 'lue') throw new Error('la configuration de la famille doit se lire')
+    const reprise = lecture.configuration
 
     // reprise depuis la base, pas la graine réinjectée : la preuve que rien n'a été perdu
     expect(reprise.contextes[0]!.name).toBe("Maison de l'enfant")

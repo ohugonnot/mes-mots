@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { langue, t } from '../textes'
 import { computed, ref } from 'vue'
 import {
   inventaireActuel,
@@ -8,7 +9,7 @@ import {
 } from '../domaine/archive'
 import { fusionnerContextes, marquerSauvegardee, type Configuration } from '../domaine/planche'
 
-const props = defineProps<{ configuration: Configuration }>()
+const props = defineProps<{ configuration: Configuration; depotIllisible?: boolean }>()
 const emit = defineEmits<{
   restaurer: [configuration: Configuration, ressourcesPersonnalisees: Map<string, Uint8Array>]
   ajouterPlanches: [configuration: Configuration, ressourcesPersonnalisees: Map<string, Uint8Array>]
@@ -38,15 +39,18 @@ function compte(nombre: number, singulier: string, pluriel: string): string {
 const phraseManquants = computed(() => {
   const { images, sons } = manquants.value
   const morceaux = [
-    images > 0 ? compte(images, 'photo', 'photos') : '',
-    sons > 0 ? compte(sons, 'voix enregistrée', 'voix enregistrées') : '',
+    images > 0 ? compte(images, t('photo'), t('photos')) : '',
+    sons > 0 ? compte(sons, t('voix enregistrée'), t('voix enregistrées')) : '',
   ].filter(Boolean)
-  return morceaux.join(' et ')
+  return morceaux.join(t(' et '))
 })
 
-const FORMAT_DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short' })
+const formatDate = computed(
+  () => new Intl.DateTimeFormat(langue.value === 'en' ? 'en' : 'fr-FR', { dateStyle: 'long', timeStyle: 'short' }),
+)
 function formaterDate(dateIso: string): string {
-  return FORMAT_DATE.format(new Date(dateIso))
+  const date = new Date(dateIso)
+  return Number.isNaN(date.getTime()) ? t('date inconnue') : formatDate.value.format(date)
 }
 
 function declencherSelection() {
@@ -67,7 +71,7 @@ async function surFichierChoisi(evenement: Event) {
     const lue = lireArchive(octets)
     apercu.value = { configuration: lue.configuration, inventaire: lue.inventaire, ressources: lue.ressources }
   } catch (cause) {
-    erreur.value = cause instanceof Error ? cause.message : "Ce fichier n'a pas pu être lu."
+    erreur.value = cause instanceof Error ? cause.message : t("Ce fichier n'a pas pu être lu.")
   }
 }
 
@@ -100,7 +104,7 @@ function confirmerAjout() {
 <template>
   <div class="panneau-restauration">
     <button type="button" class="declencheur" data-restaurer @click="declencherSelection">
-      Restaurer une sauvegarde
+      {{ t('Restaurer une sauvegarde') }}
     </button>
     <input
       ref="champFichier"
@@ -115,63 +119,61 @@ function confirmerAjout() {
 
     <div v-if="apercu" class="voile" data-apercu-restauration>
       <div class="panneau">
-        <h2>Remplacer la configuration de la tablette ?</h2>
+        <h2>{{ t('Remplacer la configuration de la tablette ?') }}</h2>
 
         <div class="comparaison">
           <section>
-            <h3>Cette sauvegarde</h3>
+            <h3>{{ t('Cette sauvegarde') }}</h3>
             <p data-apercu-sauvegarde-date>{{ formaterDate(apercu.inventaire.date) }}</p>
             <ul>
-              <li data-apercu-sauvegarde-contextes>{{ apercu.inventaire.contextes }} contextes</li>
-              <li data-apercu-sauvegarde-pages>{{ apercu.inventaire.pages }} pages</li>
+              <li data-apercu-sauvegarde-contextes>{{ t('{0} contextes', apercu.inventaire.contextes) }}</li>
+              <li data-apercu-sauvegarde-pages>{{ t('{0} pages', apercu.inventaire.pages) }}</li>
               <li data-apercu-sauvegarde-mots>
-                <span data-apercu-sauvegarde-mots-visibles>{{ apercu.inventaire.casesRevelees }}</span> mots
-                visibles sur <span data-apercu-sauvegarde-mots-total>{{ apercu.inventaire.cases }}</span>
+                <span data-apercu-sauvegarde-mots-visibles>{{ apercu.inventaire.casesRevelees }}</span> {{ t('mots visibles sur') }} <span data-apercu-sauvegarde-mots-total>{{ apercu.inventaire.cases }}</span>
               </li>
-              <li data-apercu-sauvegarde-images>{{ apercu.inventaire.images }} images</li>
-              <li data-apercu-sauvegarde-sons>{{ apercu.inventaire.sons }} sons</li>
+              <li data-apercu-sauvegarde-images>{{ t('{0} images', apercu.inventaire.images) }}</li>
+              <li data-apercu-sauvegarde-sons>{{ t('{0} sons', apercu.inventaire.sons) }}</li>
             </ul>
           </section>
 
           <section>
-            <h3>Sur la tablette maintenant</h3>
+            <h3>{{ t('Sur la tablette maintenant') }}</h3>
             <ul>
-              <li data-apercu-actuel-contextes>{{ actuel.contextes }} contextes</li>
-              <li data-apercu-actuel-pages>{{ actuel.pages }} pages</li>
+              <li data-apercu-actuel-contextes>{{ t('{0} contextes', actuel.contextes) }}</li>
+              <li data-apercu-actuel-pages>{{ t('{0} pages', actuel.pages) }}</li>
               <li data-apercu-actuel-mots>
-                <span data-apercu-actuel-mots-visibles>{{ actuel.casesRevelees }}</span> mots visibles sur
+                <span data-apercu-actuel-mots-visibles>{{ actuel.casesRevelees }}</span> {{ t('mots visibles sur') }}
                 <span data-apercu-actuel-mots-total>{{ actuel.cases }}</span>
               </li>
-              <li data-apercu-actuel-images>{{ actuel.images }} images</li>
-              <li data-apercu-actuel-sons>{{ actuel.sons }} sons</li>
+              <li data-apercu-actuel-images>{{ t('{0} images', actuel.images) }}</li>
+              <li data-apercu-actuel-sons>{{ t('{0} sons', actuel.sons) }}</li>
             </ul>
           </section>
         </div>
 
         <p v-if="phraseManquants" class="avertissement" data-medias-manquants>
-          Ce fichier ne contient pas {{ phraseManquants }} que la sauvegarde réclame. Les mots
-          concernés retrouveront le dessin et la voix livrés avec l'application.
+          {{ t("Ce fichier ne contient pas {0} que la sauvegarde réclame. Les mots concernés retrouveront le dessin et la voix livrés avec l'application.", phraseManquants) }}
         </p>
 
         <p v-if="fusion?.ajoutes.length" class="note" data-ajout-possible>
-          Ajouter posera
-          {{ fusion.ajoutes.map((contexte) => contexte.name).join(', ') }}
-          à la suite de vos contextes, sans rien changer d'autre.
+          {{ t("Ajouter posera {0} à la suite de vos contextes, sans rien changer d'autre.", fusion.ajoutes.map((contexte) => contexte.name).join(', ')) }}
         </p>
         <!-- Cet avertissement ne parle que du bouton « Ajouter » : sans le `v-if` sur les
              ajouts possibles, il s'affichait aussi quand seul « Remplacer tout » est offert,
              en rouge et en gras, et disait d'un fichier parfaitement restaurable qu'il « ne
              peut pas être ajouté ». On lisait « ne peut pas », et on annulait. -->
         <p v-if="fusion?.ajoutes.length && fusion.refuses.length" class="avertissement" data-ajout-refuse>
-          En revanche, {{ fusion.refuses.join(', ') }} ne sera pas ajouté : vous avez déjà un
-          contexte ou un mot du même nom, ou vous êtes au maximum de cinq contextes.
+          {{ t('En revanche, {0} ne sera pas ajouté : vous avez déjà un contexte ou un mot du même nom, ou vous êtes au maximum de cinq contextes.', fusion.refuses.join(', ')) }}
         </p>
 
-        <p class="note">Remplacer effacera la configuration actuelle et la remplacera par celle-ci.</p>
+        <p class="note">{{ t('Remplacer effacera la configuration actuelle et la remplacera par celle-ci.') }}</p>
+        <p v-if="props.depotIllisible" class="avertissement" data-remplacement-base-illisible>
+          {{ t("Essayez d'abord « Réessayer ». Les mots que la tablette n'arrive pas à ouvrir seront remplacés.") }}
+        </p>
 
         <div class="actions">
           <button type="button" class="secondaire" data-annuler-restauration @click="annuler">
-            Annuler
+            {{ t('Annuler') }}
           </button>
           <button
             v-if="fusion?.ajoutes.length"
@@ -180,7 +182,7 @@ function confirmerAjout() {
             data-confirmer-ajout
             @click="confirmerAjout"
           >
-            Ajouter sans rien effacer
+            {{ t('Ajouter sans rien effacer') }}
           </button>
           <!-- Rouge quelle que soit la branche : c'est le seul geste de la fenêtre qui perd
                ce qui est en place, et le parent doit le reconnaître avant de le toucher. -->
@@ -190,7 +192,7 @@ function confirmerAjout() {
             data-confirmer-restauration
             @click="confirmerRemplacement"
           >
-            Remplacer tout
+            {{ t('Remplacer tout') }}
           </button>
         </div>
       </div>

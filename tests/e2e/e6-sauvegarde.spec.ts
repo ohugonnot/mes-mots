@@ -27,6 +27,9 @@ function memeRectangle(apres: Rectangle, avant: Rectangle, quoi: string): void {
 
 /** Un test qui « remet tout à zéro » doit repartir d'un dépôt réellement vide, pas d'un onglet neuf. */
 async function effacerDepotEtRecharger(page: Page): Promise<void> {
+  // une base supprimée sous ses pieds, l'application se recharge d'elle-même dès qu'elle est
+  // au repos : on attend ce rechargement plutôt que d'en lancer un second par-dessus
+  const rechargee = page.waitForEvent('load', { timeout: 3000 }).then(() => true, () => false)
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {
@@ -35,8 +38,8 @@ async function effacerDepotEtRecharger(page: Page): Promise<void> {
         requete.onerror = () => resolve()
         requete.onblocked = () => resolve()
       }),
-  )
-  await page.reload()
+  ).catch(() => undefined) // le rechargement peut emporter la page avant la réponse
+  if (!(await rechargee)) await page.reload()
 }
 
 /**

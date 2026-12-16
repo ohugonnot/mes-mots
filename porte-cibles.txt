@@ -12,7 +12,7 @@ src/composants/SilhouetteCommunication.vue	e11-douleur
 src/domaine/silhouette.ts	e11-douleur
 src/composants/GrilleCommunication.vue	e1-grille-qui-parle e3-structure e4-espace-parents e9-rendu
 src/composants/EspaceParents.vue	e4-espace-parents e5-pagination e6-sauvegarde e7-photo-et-son e9-rendu e16-forme-grille
-src/composants/EditeurCase.vue	e4-espace-parents e7-photo-et-son
+src/composants/EditeurCase.vue	e4-espace-parents e7-photo-et-son e18-anglais
 src/composants/VerrouParents.vue	e4-espace-parents e15-enchainement
 src/composants/ControlePagination.vue	e5-pagination e9-rendu
 src/composants/BoutonContexte.vue	e9-rendu e10-contextes
@@ -35,3 +35,6 @@ src/domaine/glissement.ts	e5-pagination
 src/domaine/protectionAppui.ts	e1-grille-qui-parle
 src/domaine/palette.ts	e4-espace-parents
 src/domaine/phrase.ts	e15-enchainement
+src/domaine/langues.ts	e18-anglais
+src/domaine/plancheAnglaise.ts	e18-anglais
+src/textes/	e18-anglais

@@ -286,6 +286,36 @@ describe('éditeur de case, le son (P8)', () => {
     return obtenirFlux
   }
 
+  it('on ne peut pas enregistrer le mot pendant une prise de voix, et on le dit', async () => {
+    class Enregistreur {
+      static isTypeSupported = () => true
+      state = 'inactive'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() { this.state = 'recording' }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob(['voix']) })
+        this.onstop?.()
+      }
+    }
+    vi.stubGlobal('MediaRecorder', Enregistreur)
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined }))
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [] }) }, configurable: true })
+    const ecran = mount(EditeurCase, { props: { caseExistante: CHAMBRE } })
+
+    await ecran.get('[data-bouton-enregistrer-son]').trigger('click')
+    await flushPromises()
+    expect(ecran.get('[data-enregistrer-case]').attributes('disabled'), 'la voix en cours serait perdue').toBeDefined()
+    expect(ecran.get('[data-attente-enregistrer]').text()).toContain("Arrêtez d'abord")
+
+    await ecran.get('[data-bouton-enregistrer-son]').trigger('click')
+    await flushPromises()
+    await ecran.get('[data-enregistrer-case]').trigger('click')
+    expect(ecran.emitted('enregistrer')![0]![2] ?? ecran.emitted('enregistrer')![0]![1]).toBeDefined()
+    expect(JSON.stringify(ecran.emitted('enregistrer')![0])).toContain('nouveau')
+  })
+
   it('la permission micro refusée affiche un message et laisse l éditeur utilisable', async () => {
     stubMediaRecorder()
     stubMicro(new DOMException('refusé', 'NotAllowedError'))
@@ -673,6 +703,21 @@ describe('les constats du radar des médias', () => {
 
     expect(options, 'un enregistreur a été créé après la fermeture').toHaveLength(0)
     expect(piste.stop).toHaveBeenCalled()
+  })
+
+  it('on ne peut pas enregistrer le mot pendant que la photo se prépare', async () => {
+    let finirLaPhoto = (_vignette: Blob) => {}
+    redimensionnerImage.mockReturnValueOnce(new Promise<Blob>((resoudre) => (finirLaPhoto = resoudre)))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo')
+    const ecran = mount(EditeurCase, { props: { caseExistante: CHAMBRE } })
+
+    await choisirFichier(ecran, '[data-champ-photo-galerie]', new File(['g'], 'g.jpg'))
+    expect(ecran.get('[data-enregistrer-case]').attributes('disabled'), 'la photo serait perdue').toBeDefined()
+    expect(ecran.get('[data-attente-enregistrer]').text()).toContain('photo')
+
+    finirLaPhoto(new Blob(['p']))
+    await flushPromises()
+    expect(ecran.get('[data-enregistrer-case]').attributes('disabled')).toBeUndefined()
   })
 
   it('deux photos choisies coup sur coup : celle que le parent a choisie en dernier reste', async () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../textes'
 /**
  * Flèche précédente, pastilles, flèche suivante. Partagé par l'écran de l'enfant et
  * l'espace parents (Lot 3) : c'est l'appelant qui décide, par son propre `v-if`, quand
@@ -17,7 +18,7 @@ const emit = defineEmits<{ precedente: []; suivante: [] }>()
     :class="{ inutile: indexPage === 0 }"
     :disabled="indexPage === 0"
     data-page-precedente
-    aria-label="Page précédente"
+    :aria-label="t('Page précédente')"
     @click="emit('precedente')"
   >
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -42,7 +43,7 @@ const emit = defineEmits<{ precedente: []; suivante: [] }>()
     :class="{ inutile: indexPage === pages.length - 1 }"
     :disabled="indexPage === pages.length - 1"
     data-page-suivante
-    aria-label="Page suivante"
+    :aria-label="t('Page suivante')"
     @click="emit('suivante')"
   >
     <svg viewBox="0 0 24 24" aria-hidden="true">
