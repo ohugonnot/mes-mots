@@ -24,6 +24,8 @@ const DELAI_SYNTHESE_MUETTE_MS = 2500
 const DELAI_AVANT_LE_MOT_SUIVANT_MS = 8000
 /** Au-delà, la fin s'est perdue : aucune phrase de l'application ne dure autant. */
 const DUREE_MAXIMALE_SYNTHESE_MS = 20_000
+/** Android refuse tout nouveau lecteur passé quelques dizaines : l'application deviendrait muette. */
+const SONS_PRETS_AU_PLUS = 30
 /** La synthèse n'annonce pas sa durée. */
 const dureeEstimeeMs = (texte: string) => Math.max(600, texte.length * 75)
 
@@ -38,6 +40,8 @@ export class LecteurAudio {
   /** Les sons livrés, chargés d'avance : recharger le fichier à chaque appui retardait le mot
    *  d'une demi-seconde. */
   private prets = new Map<string, HTMLAudioElement>()
+  /** Ceux qu'un appui a déjà fait parler : iOS les laisse ensuite parler dans une phrase relue. */
+  private admis = new WeakSet<HTMLAudioElement>()
   private enCours: HTMLAudioElement | null = null
   /** Le son sort vraiment : le mot écrit se remplit à partir d'ici, en `dureeMs`. */
   surDepart: ((dureeMs: number) => void) | null = null
@@ -60,10 +64,20 @@ export class LecteurAudio {
 
   preparer(sources: string[]): void {
     for (const source of sources) {
-      if (this.prets.has(source)) continue
+      if (this.prets.has(source) || this.prets.size >= SONS_PRETS_AU_PLUS) continue
       const audio = new Audio(source)
       audio.preload = 'auto'
       this.prets.set(source, audio)
+    }
+  }
+
+  oublier(sources: string[]): void {
+    for (const source of sources) {
+      const audio = this.prets.get(source)
+      this.prets.delete(source)
+      if (!audio || audio === this.enCours) continue
+      audio.removeAttribute('src')
+      audio.load()
     }
   }
 
@@ -83,9 +97,11 @@ export class LecteurAudio {
   }
 
   private lancer(source: string, texteDeSecours: string, surFin?: () => void, apres?: () => void): void {
-    // une phrase relue s'enchaîne hors d'un geste : seul l'élément unique y a droit sur iOS
-    const pret = apres ? undefined : this.prets.get(source)
-    const audio = pret && !pret.error ? pret : (this.audio ??= new Audio())
+    const pret = this.prets.get(source)
+    // une phrase relue s'enchaîne hors d'un geste, où iOS refuse un élément encore jamais touché
+    const utilisable = pret && !pret.error && (!apres || this.admis.has(pret))
+    const audio = utilisable ? pret : (this.audio ??= new Audio())
+    if (!apres) this.admis.add(audio)
     this.enCours = audio
     const lecture = this.lecture
     // un fichier illisible émet `error` ET rejette `play` : le second passe après la coupure

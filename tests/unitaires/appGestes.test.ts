@@ -355,3 +355,37 @@ describe('une base qui ne répond plus', () => {
     expect(ecran.find('[data-depot-illisible]').exists()).toBe(true)
   })
 })
+
+it('une voix de la famille réenregistrée remplace celle qui était gardée prête', async () => {
+  const adresses = new Map<Blob, string>()
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+    const adresse = `blob:${adresses.size}`
+    adresses.set(b as Blob, adresse)
+    return adresse
+  })
+  const prete = (blob: Blob) => AudioFactice.creees.find((a) => a.src === adresses.get(blob))
+  const voix = (texte: string) => ({ statut: 'nouveau', blob: new Blob([texte]) }) as const
+  const [premiere, seconde] = [voix('premiere'), voix('seconde !')]
+
+  const emettre = await monterChezLesParents()
+  for (const choix of [premiere, seconde]) {
+    emettre('modifier', PLANCHE, 'maman', champs, sansMedia, choix)
+    await vi.waitFor(() => expect(prete(choix.blob), 'la voix enregistrée n est pas gardée prête').toBeDefined())
+  }
+  expect(prete(premiere.blob), 'l ancienne voix reste prête à parler').toBeUndefined()
+})
+
+it('au lancement, la voix de la famille est prête et part sans relire la base', async () => {
+  const emettre = await monterChezLesParents()
+  emettre('modifier', PLANCHE, 'maman', champs, sansMedia, { statut: 'nouveau', blob: new Blob(['voix']) })
+  await vi.waitFor(() => expect(mot(enBase(), 'maman').sound_id).toContain('perso/'))
+  ecran.unmount()
+  AudioFactice.reinitialiser()
+  ecran = mount(App, { attachTo: document.body })
+  await vi.waitFor(() => expect(AudioFactice.creees.some((a) => a.src.startsWith('blob:'))).toBe(true))
+  await vi.waitFor(() => expect(ecran.find('[data-case="maman"]').exists()).toBe(true))
+  etatBase.panneSur = (magasin) => (magasin === 'sons' ? new Error('base relue') : undefined)
+  await ecran.find('[data-case="maman"]').trigger('click')
+  expect(AudioFactice.creees.filter((a) => !a.paused).map((a) => a.src.slice(0, 5))).toEqual(['blob:'])
+  etatBase.panneSur = undefined
+})

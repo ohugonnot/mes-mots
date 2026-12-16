@@ -1372,11 +1372,20 @@ muter src/App.vue \
   "L7 un appareil neuf le reste si le service worker arrive pendant l attente"
 
 muter src/domaine/lecteurAudio.ts \
-  "const pret = apres ? undefined : this.prets.get(source)" \
-  "const pret = this.prets.get(source)" \
-  "L9 une phrase relue garde l element deja admis hors d un geste"
+  "(!apres || this.admis.has(pret))" \
+  "true" \
+  "L9 une phrase relue ne fait pas parler un element jamais touche"
 muter src/domaine/lecteurAudio.ts \
-  "const pret = apres ? undefined : this.prets.get(source)" \
+  "(!apres || this.admis.has(pret))" \
+  "!apres" \
+  "L9 une phrase relue reprend l element touche"
+muter src/App.vue \
+  "  lecteur.couper()
+  // une base qui se tait" \
+  "  // une base qui se tait" \
+  "L9 le son du mot d avant ne remplit pas le suivant"
+muter src/domaine/lecteurAudio.ts \
+  "const pret = this.prets.get(source)" \
   "const pret = undefined" \
   "L9 un son prepare ne se recharge pas"
 muter src/App.vue \
@@ -1388,6 +1397,20 @@ muter src/App.vue \
   "servieHorsLigne = ref(controleeAuDemarrage)" \
   "servieHorsLigne = ref(true)" \
   "L9 les sons ne se preparent pas pendant l installation" e2e
+
+muter src/App.vue \
+  "  if (suite.sons || suite.remplacerLesMedias || suite.ecrire) oublierLesVoixPretes()
+" \
+  "" \
+  "L9 une voix reenregistree n est pas l ancienne"
+muter src/App.vue \
+  "  if (adressePrete) return" \
+  "  if (false) return" \
+  "L9 une voix de la famille part sans relire la base"
+muter src/domaine/lecteurAudio.ts \
+  " || this.prets.size >= SONS_PRETS_AU_PLUS" \
+  "" \
+  "L9 jamais plus de trente sons prets"
 
 # Une mutation vérifiée en bout en bout laisse dist/ construit depuis le code cassé.
 # Sans cette reconstruction, la capture d'écran suivante montre la mutation, pas le code.

@@ -22,6 +22,12 @@ export class AudioFactice {
     AudioFactice.creees.push(this)
   }
 
+  load(): void {}
+
+  removeAttribute(): void {
+    this.src = ''
+  }
+
   play(): Promise<void> {
     this.paused = false
     AudioFactice.lectures.push(this.src)

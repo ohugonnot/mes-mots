@@ -151,6 +151,8 @@ describe('une voix de la famille lente à venir de la base', () => {
       () => etatBase.stores.get('sons')!.set('boire', new Blob(['v'])),
     )
   beforeEach(() => {
+    // page pas encore servie hors ligne : la voix n'est pas gardée prête, elle se lit à l'appui
+    Object.defineProperty(navigator.serviceWorker, 'controller', { value: null, configurable: true })
     dites.length = 0
     vi.stubGlobal('speechSynthesis', { speak: (u: any) => dites.push(u.text), cancel: () => undefined, getVoices: () => [] })
     vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(public text: string) {} })
@@ -163,6 +165,17 @@ describe('une voix de la famille lente à venir de la base', () => {
     clavier(ecran.get('[data-case="boire"]').element)
     await vi.advanceTimersByTimeAsync(2100)
     expect(dites).toHaveLength(1)
+  })
+
+  it('le mot d avant, encore en train de parler, ne remplit pas le texte du suivant', async () => {
+    await avecVoix()
+    clavier(ecran.get('[data-case="maman"]').element)
+    const maman = AudioFactice.creees.at(-1)!
+    etatBase.retenirSur = () => new Promise<void>(() => undefined)
+    clavier(ecran.get('[data-case="boire"]').element)
+    maman.onplaying?.()
+    await pause(20)
+    expect(ecran.get('[data-phrase-dite]').classes()).toEqual(['dite'])
   })
 
   it('le dernier mot touché parle, même si la voix du premier arrive ensuite', async () => {

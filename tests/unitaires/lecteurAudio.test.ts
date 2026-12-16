@@ -43,11 +43,24 @@ describe('lecteur audio', () => {
     expect([oui!.paused, non!.paused, autres]).toEqual([true, false, []])
   })
 
-  it('la relecture d une phrase garde l élément unique, seul admis hors d un geste sur iOS', () => {
+  it('une phrase relue ne fait parler que des éléments déjà touchés, seuls admis sur iOS', () => {
     const lecteur = new LecteurAudio()
-    lecteur.preparer(['/sons/oui.mp3'])
-    lecteur.jouer('/sons/oui.mp3', 'Oui', undefined, () => undefined)
-    expect(AudioFactice.creees.map((a) => a.paused)).toEqual([true, false])
+    lecteur.preparer(['/sons/oui.mp3', '/sons/non.mp3'])
+    const relire = (source: string) => lecteur.jouer(source, 'mot', undefined, () => undefined)
+    lecteur.jouer('/sons/oui.mp3', 'Oui')
+    relire('/sons/oui.mp3')
+    expect(AudioFactice.creees.map((a) => a.paused), 'OUI a été touché').toEqual([false, true])
+    relire('/sons/non.mp3')
+    expect(AudioFactice.creees.map((a) => a.paused), 'NON ne l a jamais été').toEqual([true, true, false])
+  })
+
+  it('ne garde jamais plus de trente sons prêts, et libère ceux qu on oublie', () => {
+    const lecteur = new LecteurAudio()
+    const sources = Array.from({ length: 50 }, (_, i) => `/sons/${i}.mp3`)
+    lecteur.preparer(sources)
+    expect(AudioFactice.creees).toHaveLength(30)
+    lecteur.oublier(sources)
+    expect(AudioFactice.creees.filter((a) => a.src)).toEqual([])
   })
 
   it('un son mal préparé est rechargé', () => {

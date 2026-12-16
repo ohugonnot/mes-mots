@@ -214,6 +214,8 @@ const lecteur = new LecteurAudio()
 /** Le mot écrit attend en gris que le son sorte, puis se remplit le temps qu'il dure. `appui` le
  *  relance de zéro quand le même mot est redemandé. */
 const remplissage = ref({ appui: 0, dureeMs: 0 })
+/** Adresse des voix de la famille déjà chargées, par identifiant de son. */
+let voixPretes = new Map<string, string>()
 lecteur.surDepart = (dureeMs) => (remplissage.value = { ...remplissage.value, dureeMs })
 /**
  * Temps mort propre à chaque case. Un temps mort commun rendrait muet l'enfant qui
@@ -460,6 +462,10 @@ async function jouerSon(contenu: CaseCommunication, apres?: () => void) {
   const voix = voixDeCase(contenu)
   if (voix.genre === 'synthese') return lecteur.lireTexte(voix.texte, surFin, apres)
   if (voix.genre === 'livre') return lecteur.jouer(urlLivree(`sons/${voix.idSon}.mp3`), contenu.vocalization, surFin, apres)
+  const adressePrete = voixPretes.get(voix.idSon)
+  if (adressePrete) return lecteur.jouer(adressePrete, contenu.vocalization, surFin, apres)
+  // le son du mot d'avant remplirait le texte de celui-ci
+  lecteur.couper()
   // une base qui se tait laisserait le mot muet et la case allumée
   const son = await Promise.race([
     lireSon(voix.idSon),
@@ -507,9 +513,32 @@ watch(
  *  mêmes fichiers demandés deux fois d'un coup font répondre 503 au serveur, et elle échoue. */
 watch([configuration, servieHorsLigne], ([nouvelle, servie]) => {
   if (!nouvelle || !servie) return
-  const livrees = toutesLesPlanches(nouvelle).flatMap((p) => p.buttons).map(voixDeCase)
-  lecteur.preparer(livrees.flatMap((voix) => (voix.genre === 'livre' ? [urlLivree(`sons/${voix.idSon}.mp3`)] : [])))
+  const voix = toutesLesPlanches(nouvelle).flatMap((p) => p.buttons).map(voixDeCase)
+  lecteur.preparer(voix.flatMap((v) => (v.genre === 'livre' ? [urlLivree(`sons/${v.idSon}.mp3`)] : [])))
+  void preparerLesVoixDeLaFamille(voix.flatMap((v) => (v.genre === 'perso' ? [v.idSon] : [])))
 })
+
+async function preparerLesVoixDeLaFamille(ids: string[]) {
+  const enPreparation = voixPretes
+  for (const id of ids) {
+    if (enPreparation.has(id)) continue
+    const son = await lireSon(id).catch(() => undefined)
+    // une voix a changé pendant la lecture : celle-ci est peut-être l'ancienne
+    if (enPreparation !== voixPretes) return
+    if (!son || enPreparation.has(id)) continue
+    const adresse = URL.createObjectURL(son)
+    enPreparation.set(id, adresse)
+    lecteur.preparer([adresse])
+  }
+}
+
+/** Une voix réenregistrée garde sa référence : sans ça l'enfant entendrait l'ancienne. */
+function oublierLesVoixPretes() {
+  const adresses = [...voixPretes.values()]
+  voixPretes = new Map()
+  lecteur.oublier(adresses)
+  for (const adresse of adresses) URL.revokeObjectURL(adresse)
+}
 
 function arreterLaRelecture() {
   litLaPhrase.value = false
@@ -697,6 +726,7 @@ async function executer(geste: Geste, echecsVus: number): Promise<void> {
 }
 
 function appliquerALAffichage(suite: Suite) {
+  if (suite.sons || suite.remplacerLesMedias || suite.ecrire) oublierLesVoixPretes()
   configuration.value = suite.configuration
   suite.surAffichage?.()
 }
