@@ -135,9 +135,9 @@ for (const n of [8, 40]) {
     await page.goto(serveur.adresse).catch(() => undefined)
     await page.waitForTimeout(2500)
     const interrompu = await page.evaluate(async () => ({
-      actif: !!(await navigator.serviceWorker?.getRegistration())?.active,
+      actif: !!navigator.serviceWorker?.controller,
     })).catch(() => ({ actif: false }))
-    expect(interrompu.actif, 'un service worker incomplet s est activé').toBe(false)
+    expect(interrompu.actif, 'un service worker incomplet tient la page').toBe(false)
     await a.fermer()
     serveur.couperApres = null; serveur.retardMs = 0
     await serveur.demarrer()

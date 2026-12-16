@@ -163,14 +163,18 @@ if (navigator.serviceWorker) {
 const UNE_HEURE_MS = 60 * 60_000
 /** Un seul fichier raté pendant la première visite annule toute l'installation, et le navigateur
  *  ne la reprend qu'à la prochaine ouverture : d'ici là, l'application serait muette sans réseau.
+ *  Pire, son second script raté laisse un service worker actif et vide, que rien ne répare.
  *  Le délai double, pour ne pas s'acharner sur un appareil sans place. */
 function reprendreLInstallation(delaiMs: number) {
   window.setTimeout(async () => {
-    if (servieHorsLigne.value) return
     const base = import.meta.env.BASE_URL
     try {
-      if (navigator.onLine && !(await navigator.serviceWorker.getRegistration())) {
-        await navigator.serviceWorker.register(`${base}sw.js`, { scope: base })
+      const enregistrement = await navigator.serviceWorker.getRegistration()
+      const vide = !!enregistrement?.active && !enregistrement.installing && (await caches.keys()).length === 0
+      if (servieHorsLigne.value && !vide) return
+      if (navigator.onLine && (!enregistrement || vide)) {
+        // à la même adresse, le navigateur garderait le service worker vide
+        await navigator.serviceWorker.register(`${base}sw.js${vide ? '?reprise' : ''}`, { scope: base })
       }
     } catch {
       // réseau ou serveur absent : le prochain essai suit

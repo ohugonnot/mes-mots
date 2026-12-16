@@ -1417,6 +1417,11 @@ muter src/App.vue \
   "" \
   "B5 une installation ratee reprend seule" e2e
 
+muter src/App.vue \
+  "(!enregistrement || vide)" \
+  "!enregistrement" \
+  "B5 un service worker vide est refait" e2e
+
 # Une mutation vérifiée en bout en bout laisse dist/ construit depuis le code cassé.
 # Sans cette reconstruction, la capture d'écran suivante montre la mutation, pas le code.
 if [ $sautees -gt 0 ]; then echo "  $sautees mutations sautées, hors des fichiers modifiés"; fi

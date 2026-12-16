@@ -517,3 +517,23 @@ test('un fichier raté pendant la première visite : l installation hors ligne r
   await page.reload()
   await expect(page.locator('[data-case="boire"]')).toBeVisible()
 })
+
+test('un script du service worker raté ne laisse pas une installation vide', async ({ page, context }) => {
+  let pannes = 0
+  await context.route(/\/(?!sw|registerSW)[^/]*\.js$/, (route) => {
+    if (!route.request().serviceWorker() || /\/assets\//.test(route.request().url()) || pannes > 0) return route.continue()
+    pannes += 1
+    return route.fulfill({ status: 503 })
+  })
+  await page.goto('/')
+  const gardes = () =>
+    page.evaluate(async () => {
+      const caches_ = await Promise.all((await caches.keys()).map(async (nom) => (await (await caches.open(nom)).keys()).length))
+      return caches_.reduce((total, nombre) => total + nombre, 0)
+    })
+  await expect.poll(gardes, { timeout: 20_000, message: 'installée, mais rien n est gardé pour le hors ligne' }).toBeGreaterThan(60)
+  expect(pannes, 'la panne n a pas eu lieu').toBe(1)
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('[data-case="boire"]')).toBeVisible()
+})
