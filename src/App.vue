@@ -161,6 +161,25 @@ if (navigator.serviceWorker) {
 }
 
 const UNE_HEURE_MS = 60 * 60_000
+/** Un seul fichier raté pendant la première visite annule toute l'installation, et le navigateur
+ *  ne la reprend qu'à la prochaine ouverture : d'ici là, l'application serait muette sans réseau.
+ *  Le délai double, pour ne pas s'acharner sur un appareil sans place. */
+function reprendreLInstallation(delaiMs: number) {
+  window.setTimeout(async () => {
+    if (servieHorsLigne.value) return
+    const base = import.meta.env.BASE_URL
+    try {
+      if (navigator.onLine && !(await navigator.serviceWorker.getRegistration())) {
+        await navigator.serviceWorker.register(`${base}sw.js`, { scope: base })
+      }
+    } catch {
+      // réseau ou serveur absent : le prochain essai suit
+    }
+    reprendreLInstallation(Math.min(delaiMs * 2, UNE_HEURE_MS))
+  }, delaiMs)
+}
+if (import.meta.env.PROD && navigator.serviceWorker) reprendreLInstallation(5_000)
+
 const ECART_ENTRE_RECHERCHES_MS = 10 * 60_000
 let derniereRechercheMs = 0
 /** Le navigateur ne cherche une version qu'à l'ouverture de la page, et cette tablette ne se

@@ -1412,6 +1412,11 @@ muter src/domaine/lecteurAudio.ts \
   "" \
   "L9 jamais plus de trente sons prets"
 
+muter src/App.vue \
+  "if (import.meta.env.PROD && navigator.serviceWorker) reprendreLInstallation(5_000)" \
+  "" \
+  "B5 une installation ratee reprend seule" e2e
+
 # Une mutation vérifiée en bout en bout laisse dist/ construit depuis le code cassé.
 # Sans cette reconstruction, la capture d'écran suivante montre la mutation, pas le code.
 if [ $sautees -gt 0 ]; then echo "  $sautees mutations sautées, hors des fichiers modifiés"; fi

@@ -500,3 +500,20 @@ test('au doigt, une case ne parle qu une fois', async ({ page }) => {
   await page.waitForTimeout(500)
   expect(await sonsJoues(page)).toHaveLength(1)
 })
+
+test('un fichier raté pendant la première visite : l installation hors ligne reprend seule', async ({ page, context }) => {
+  let pannes = 0
+  await context.route('**/images/pictos/**', (route) => {
+    if (!route.request().serviceWorker() || pannes > 0) return route.continue()
+    pannes += 1
+    return route.fulfill({ status: 503 })
+  })
+  await page.goto('/')
+  await expect
+    .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 25_000, message: 'l application reste sans hors ligne' })
+    .toBe(true)
+  expect(pannes, 'la panne n a pas eu lieu').toBe(1)
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('[data-case="boire"]')).toBeVisible()
+})
